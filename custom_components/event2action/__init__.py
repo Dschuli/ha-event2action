@@ -6,6 +6,7 @@ from homeassistant.components import panel_custom
 from homeassistant.components.frontend import add_extra_js_url, async_remove_panel, remove_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.exceptions import ConfigEntryError
+from homeassistant.helpers import config_validation as cv
 
 from .const import (
     CONF_RF433_EVENT, DEFAULT_RF433_EVENT,
@@ -19,6 +20,7 @@ from .websocket_api import register
 
 CARD_URL = f"/event2action/event2action-learning-card.js?v={VERSION}"
 PANEL_PATH = "event2action-learning"
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass, config):

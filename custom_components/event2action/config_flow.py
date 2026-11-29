@@ -60,6 +60,9 @@ class Event2ActionOptionsFlow(config_entries.OptionsFlow):
                 })
         return self.async_show_form(
             step_id="init",
+            description_placeholders={
+                "adapter_examples_url": "https://github.com/Dschuli/ha-event2action/blob/main/examples/adapters/EXAMPLES_README.md",
+            },
             data_schema=vol.Schema({
                 vol.Required(CONF_RF433_ENABLED, default=self.config_entry.options.get(
                     CONF_RF433_ENABLED, True
