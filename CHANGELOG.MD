@@ -2,6 +2,53 @@
 
 All notable changes to Event2Action are documented in this file.
 
+## v0.3.0
+
+### Breaking changes and upgrading
+
+- Event2Action is now a Home Assistant integration with a bundled learning card,
+  replacing the YAML package and standalone card. Requires Home Assistant
+  **2026.11 or newer** and an administrator account.
+- Maps and undo backups are stored locally in Home Assistant. MQTT is no longer
+  required by Event2Action itself; MQTT-based event sources still need it.
+- Before upgrading, export your map, remove the old YAML package and standalone
+  card resource, and restart Home Assistant. Install the integration, then use
+  **Import Map**. Keep your original export and custom dashboard configuration.
+  See the [upgrade guide](QUICKSTART.md#upgrade-an-existing-installation).
+- Old undo history does not transfer. A new installation starts with learning
+  off, events unblocked, and a 60-second blocking duration. 
+
+### Added
+
+- **Event2Action sidebar** with saved card settings, plus optional dashboard cards.
+- **Find & edit mappings**: browse and search saved mappings without pressing a
+  remote button. Search selected fields and filter by active/inactive status.
+- **Test action**: try the current action before saving, including unsaved
+  changes. Explicit tests also work while events are blocked or the mapping is
+  disabled, with success or error feedback in the editor.
+- Integration settings for built-in RF433/ZHA adapters, the RF433 event name,
+  sidebar visibility, and toggle repeat suppression.
+- Copy-and-edit adapter examples for Zigbee2MQTT, Matter, Tasmota RF Bridge,
+  OpenMQTTGateway, Shelly Button1, Shelly BLU RC Button 4, and Flic. These examples
+  still need physical device testing; see the [adapter guide](examples/adapters/EXAMPLES_README.md).
+- Compact/full-width card control and collapsible service-data settings that
+  remember their state in the browser.
+
+### Changed
+
+- Learning and event blocking are shared across sidebar and dashboard cards.
+  Switching views preserves the session; closing the last card ends learning
+  and, when auto-unblock is enabled, clears blocking after a short grace period.
+- Repeated toggle events are suppressed per mapping for 500 ms by default,
+  preventing repeated radio packets from immediately toggling a device back.
+  The interval is configurable; other actions are unaffected.
+- When mappings share the same protocol/code, the first **enabled** mapping runs.
+- Imports validate entries before replacing the map. Save failures preserve the
+  previous map, and simultaneous edits report conflicts instead of silently
+  losing changes.
+- Refreshed and shortened setup, editor, adapter, and migration documentation,
+  including search and action-testing instructions.
+
 ## v0.2.0 — changes from v0.1.3-beta
 
 ### Breaking changes
