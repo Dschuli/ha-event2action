@@ -1078,6 +1078,7 @@ class E2AEditor extends s {
   }
   disconnectedCallback() {
     super.disconnectedCallback();
+    clearTimeout(this._testMessageTimer);
     window.removeEventListener("unhandledrejection", this._boundRejectionHandler);
   }
   async _fetchAndCacheEntities() {
@@ -1484,6 +1485,52 @@ class E2AEditor extends s {
       setTimeout(() => this._clearServiceDataValidation(), 0);
     }
   }
+  _clearTestMessage() {
+    clearTimeout(this._testMessageTimer);
+    this._testMessageTimer = void 0;
+    this._testMessage = "";
+    this._testMessagePinned = false;
+  }
+  _toggleTestMessage() {
+    if (!this._testMessage)
+      return;
+    if (this._testMessagePinned) {
+      this._clearTestMessage();
+    } else {
+      clearTimeout(this._testMessageTimer);
+      this._testMessagePinned = true;
+    }
+  }
+  async _onTestAction() {
+    var _a2, _b, _c, _d, _e;
+    if (this._testing || this.disabled)
+      return;
+    this._clearTestMessage();
+    try {
+      const field = (_a2 = this.shadowRoot) == null ? void 0 : _a2.querySelector("#service-data-input");
+      const raw = field == null ? void 0 : field.value;
+      const serviceData = raw === void 0 ? (_c = (_b = this._working) == null ? void 0 : _b.service_data) != null ? _c : {} : !raw.trim() || raw.trim() === '""' ? {} : JSON.parse(raw);
+      if (!serviceData || typeof serviceData !== "object" || Array.isArray(serviceData)) {
+        throw new Error("Service data must be a JSON object.");
+      }
+      if (!((_d = this._working) == null ? void 0 : _d.entity) || !((_e = this._working) == null ? void 0 : _e.service)) {
+        throw new Error("Entity and Service are required to test an action.");
+      }
+      this._testing = true;
+      await this.hass.callWS({
+        type: "event2action/test_action",
+        entity: this._working.entity,
+        service: this._working.service,
+        service_data: structuredClone(serviceData)
+      });
+      this._testMessage = "Action call completed.";
+    } catch (err) {
+      this._testMessage = `Test failed: ${err.message || "Action call failed"}`;
+    } finally {
+      this._testing = false;
+      this._testMessageTimer = setTimeout(() => this._clearTestMessage(), 5e3);
+    }
+  }
   _onSave() {
     logger.info("Save clicked");
     this.dispatchEvent(
@@ -1549,7 +1596,7 @@ class E2AEditor extends s {
     };
   }
   render() {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
     if (!this.hass || !this.draft) {
       return x`<div>Loading... (hass: ${!!this.hass}, draft: ${!!this.draft})</div>`;
     }
@@ -1810,7 +1857,11 @@ class E2AEditor extends s {
         </div>
 
         <div class="row-4">
+          <div class="test-feedback" role="status" aria-live="polite">
+            ${this._testMessage ? x`<button type="button" @click=${this._toggleTestMessage} aria-pressed=${!!this._testMessagePinned} title=${this._testMessagePinned ? "Click to dismiss" : "Click to keep this message"}>${this._testMessage}</button>` : null}
+          </div>
           <div class="buttons">
+            <ha-button title=${"Test action runs the current action without saving,\neven when events are blocked or the mapping is disabled."} @click=${this._onTestAction} ?disabled=${this.disabled || this._testing || !((_o = this._working) == null ? void 0 : _o.entity) || !((_p = this._working) == null ? void 0 : _p.service)}>${this._testing ? "Testing\uFFFD" : "Test action"}</ha-button>
             <ha-button raised @click=${this._onSave} ?disabled=${!this._isDirty() && !this.externalDirty}>Save</ha-button>
             <ha-button @click=${this._onCancel}>Cancel</ha-button>
             <ha-button class="danger" @click=${this._onDelete} ?disabled=${!this.existing}>Delete</ha-button>
@@ -1827,6 +1878,9 @@ __publicField(E2AEditor, "properties", {
   entityDomainList: { type: Array },
   customCommonServiceDataKeys: { type: Object },
   prefillServiceData: { type: Object },
+  _testing: { state: true },
+  _testMessage: { state: true },
+  _testMessagePinned: { state: true },
   _baseline: { state: true },
   _working: { state: true },
   _cachedEntities: { state: true },
@@ -1843,6 +1897,24 @@ __publicField(E2AEditor, "styles", [
   e2aLayout,
   e2aStyles,
   i$1`
+      .test-feedback {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        height: 3em;
+        margin: 1em 0;
+        overflow: auto;
+        text-align: left;
+      }
+      .test-feedback button {
+        color: inherit;
+        font: inherit;
+        background: none;
+        border: none;
+        padding: 0;
+        text-align: left;
+        cursor: pointer;
+      }
       .highlight {
         color: var(--primary-color);
       }
@@ -2864,6 +2936,10 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
     this._backendConnection = null;
     this._connectingBackend = false;
     this._backendGeneration = 0;
+    this._clientId = `e2a-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this._lastHeartbeat = 0;
+    this._awaitingBackendSnapshot = true;
+    this._pageHidden = false;
     this._lastEvent = null;
     this._blockedUntil = 0;
     this._blockSeconds = DEFAULT_BLOCK_SECONDS;
@@ -2971,12 +3047,15 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
   }
   async _connectBackend() {
     var _a2;
-    if (!this.isConnected || !((_a2 = this.hass) == null ? void 0 : _a2.connection) || this._connectingBackend)
+    if (Date.now() < (this._nextBackendAttempt || 0))
+      return;
+    if (!this.isConnected || this._pageHidden || !this._cardIsVisible() || !((_a2 = this.hass) == null ? void 0 : _a2.connection) || this._connectingBackend)
       return;
     if (this._backendConnection === this.hass.connection && this._subscribedAutoUnblock === this._autoUnblock)
       return;
     const generation = ++this._backendGeneration;
     this._connectingBackend = true;
+    this._awaitingBackendSnapshot = true;
     const connection = this.hass.connection;
     this._backendConnection = connection;
     this._subscribedAutoUnblock = this._autoUnblock;
@@ -2989,7 +3068,7 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
           if (generation === this._backendGeneration)
             this._applyBackend(data);
         },
-        { type: "event2action/subscribe", auto_unblock: this._autoUnblock }
+        { type: "event2action/subscribe", auto_unblock: this._autoUnblock, client_id: this._clientId }
       );
       if (!this.isConnected || generation !== this._backendGeneration) {
         unsubscribe();
@@ -2997,7 +3076,12 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
       }
       this._backendConnection = connection;
       this._unsubscribeBackend = unsubscribe;
+      this._nextBackendAttempt = 0;
     } catch (err) {
+      if (generation !== this._backendGeneration)
+        return;
+      this._backendConnection = null;
+      this._nextBackendAttempt = Date.now() + 5e3;
       this._backendError = err.message || "Set up the Event2Action integration, then reload this page.";
       this.requestUpdate();
     } finally {
@@ -3008,6 +3092,8 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
   }
   _applyBackend(data) {
     var _a2;
+    const initialSnapshot = this._awaitingBackendSnapshot || data.subscription_snapshot === true;
+    this._awaitingBackendSnapshot = false;
     const wasLearning = this._learningMode;
     const sessionChanged = data.learning_mode === true && this._learningStartedAt !== data.learning_started_at;
     if (typeof data.learning_mode === "boolean")
@@ -3039,30 +3125,97 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
     this._blockCounter = Math.ceil(remaining);
     this._backendError = null;
     this.setLastEventData();
+    if (initialSnapshot) {
+      this._lockedPcc = null;
+      this._draft = null;
+      this._original = null;
+      this._lastHandledEventTs = Math.max(this._lastHandledEventTs || 0, this._lastTs || 0);
+    }
     if (this._learningMode && !this._lockedPcc && this._hasValidLastData && this._lastTs > this._lastHandledEventTs) {
       this._start_EditMode(this._lastProto, this._lastCode, this._lastPressed);
     }
     this.requestUpdate();
   }
+  _cardIsVisible() {
+    return !this._viewPath || !window.location || window.location.pathname === this._viewPath;
+  }
+  _syncCardPresence() {
+    if (this._pageHidden || !this._cardIsVisible()) {
+      if (this._backendConnection)
+        this._releaseBackend();
+    } else {
+      this._connectBackend();
+      this._heartbeatBackend();
+    }
+  }
+  async _heartbeatBackend() {
+    if (!this._unsubscribeBackend || this._heartbeatPending || Date.now() - this._lastHeartbeat < 5e3)
+      return;
+    const generation = this._backendGeneration;
+    this._heartbeatPending = true;
+    this._lastHeartbeat = Date.now();
+    try {
+      const result = await this.hass.callWS({ type: "event2action/heartbeat", client_id: this._clientId });
+      if (generation === this._backendGeneration && !result.active) {
+        this._releaseBackend();
+        this._connectBackend();
+      }
+    } catch (err) {
+      if (generation === this._backendGeneration)
+        this._releaseBackend();
+    } finally {
+      this._heartbeatPending = false;
+    }
+  }
+  _releaseBackend() {
+    this._backendGeneration++;
+    if (this._unsubscribeBackend)
+      this._unsubscribeBackend();
+    this._unsubscribeBackend = null;
+    this._backendConnection = null;
+    this._awaitingBackendSnapshot = true;
+    this._lockedPcc = null;
+    this._draft = null;
+    this._original = null;
+    this.requestUpdate();
+  }
   connectedCallback() {
+    var _a2;
     super.connectedCallback();
+    this._pageHidden = false;
+    this._viewPath = (_a2 = window.location) == null ? void 0 : _a2.pathname;
+    this._onViewChange = () => this._syncCardPresence();
+    window.addEventListener("location-changed", this._onViewChange);
+    window.addEventListener("popstate", this._onViewChange);
+    this._onPageHide = () => {
+      this._pageHidden = true;
+      this._releaseBackend();
+    };
+    this._onPageShow = () => {
+      this._pageHidden = false;
+      this._connectBackend();
+    };
+    window.addEventListener("pagehide", this._onPageHide);
+    window.addEventListener("pageshow", this._onPageShow);
     try {
       localStorage.removeItem("e2a_learning_mode");
       localStorage.removeItem("e2a_block_time");
     } catch (_2) {
     }
     this._blockCounterInterval = setInterval(() => {
+      this._syncCardPresence();
       this._blockCounter = Math.max(0, Math.ceil(this._blockedUntil - performance.now() / 1e3));
       this.requestUpdate();
     }, 1e3);
     this._connectBackend();
   }
   disconnectedCallback() {
-    this._backendGeneration++;
-    if (this._unsubscribeBackend)
-      this._unsubscribeBackend();
-    this._unsubscribeBackend = null;
-    this._backendConnection = null;
+    var _a2, _b, _c, _d;
+    (_a2 = window.removeEventListener) == null ? void 0 : _a2.call(window, "location-changed", this._onViewChange);
+    (_b = window.removeEventListener) == null ? void 0 : _b.call(window, "popstate", this._onViewChange);
+    (_c = window.removeEventListener) == null ? void 0 : _c.call(window, "pagehide", this._onPageHide);
+    (_d = window.removeEventListener) == null ? void 0 : _d.call(window, "pageshow", this._onPageShow);
+    this._releaseBackend();
     clearInterval(this._blockCounterInterval);
     super.disconnectedCallback();
   }
@@ -3581,7 +3734,7 @@ This replaces the current map. Legacy session and step backups are not imported.
         ${this._renderDashboardLinks()}
 
         <!-- Learning toggle -->
-        <div class="row toolbar">
+        <div class="row row-4 toolbar">
           <div class="control-group">
             ${this._renderSwitch(
       this._learningMode,
@@ -3601,7 +3754,7 @@ This replaces the current map. Legacy session and step backups are not imported.
               ${this._undoLabel}
             </ha-button>
           </div>
-          <div class="control-group action-panel">
+          <div class="control-group">
             <ha-button class=${blocked ? "danger" : ""}
               @click=${() => blocked ? this.unBlockEvents() : this.blockEvents(this._blockSeconds)}
               title=${blocked ? "Terminate event blocking" : "Temporarily block event2action automation from acting on incoming events"}>
@@ -3619,7 +3772,7 @@ This replaces the current map. Legacy session and step backups are not imported.
               @change=${(e2) => this._saveBlockSeconds(e2.target.value)}
             ></ha-input>
           </div>
-          <div class="control-group action-panel">
+          <div class="control-group">
             <ha-button
               @click=${this._onExportMap}
               title="Export current mapping to JSON file"
@@ -3717,10 +3870,10 @@ This replaces the current map. Legacy session and step backups are not imported.
                   <li>Command: ${(_l = (_k = nonEditMatch.command) != null ? _k : nonEditMatch.button) != null ? _l : ""}</li>
                   <li>Channel: ${nonEditMatch.channel}</li>
                 </ul>
-              ` : x`
+              ` : String(displayProto != null ? displayProto : "").trim() && String(displayCode != null ? displayCode : "").trim() ? x`
                 <p><b>Unmapped code</b></p>
                 <p>This code is not assigned yet.</p>
-              `}
+              ` : null}
         ` : null}
       </div>
     </ha-card>
@@ -3791,10 +3944,7 @@ __publicField(E2ALearningCard, "styles", [
       overflow-wrap: anywhere;
     }
     .toolbar {
-      display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: var(--e2a-gap, 12px);
     }
     .toolbar > .control-group {
       display: flex;
@@ -3804,11 +3954,6 @@ __publicField(E2ALearningCard, "styles", [
       box-sizing: border-box;
       min-width: 0;
       max-width: 100%;
-    }
-    .toolbar .action-panel {
-      background: var(--secondary-background-color);
-      padding: 8px;
-      border-radius: var(--e2a-border-radius);
     }
     .toolbar ha-button {
       max-width: 100%;

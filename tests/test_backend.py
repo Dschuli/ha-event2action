@@ -194,6 +194,26 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.runtime = runtime_module.Runtime(self.hass, self.storage)
         self.addAsyncCleanup(self.runtime.stop)
 
+    async def test_explicit_action_preserves_storage_and_event_state(self):
+        self.runtime.block(60)
+        before = deepcopy(self.storage.data)
+        blocked = self.runtime.blocked_until
+        entry = mapping(active=False, service="script.turn_on", entity="script.test",
+                        service_data={"brightness": 42})
+        await self.runtime.execute_action(entry)
+        self.hass.services.async_call.assert_awaited_once_with(
+            "script", "turn_on", {"variables": {"brightness": 42}},
+            blocking=True, target={"entity_id": "script.test"})
+        self.assertEqual(self.storage.data, before)
+        self.assertEqual(self.runtime.blocked_until, blocked)
+        self.assertIsNone(self.runtime.last_event)
+        self.assertEqual(entry["service_data"], {"brightness": 42})
+
+    async def test_explicit_action_propagates_service_error(self):
+        self.hass.services.async_call.side_effect = RuntimeError("Device unavailable")
+        with self.assertRaisesRegex(RuntimeError, "Device unavailable"):
+            await self.runtime.execute_action(mapping())
+
     async def dispatch(self, data):
         self.runtime._receive(types.SimpleNamespace(data=data))
         await self.runtime._worker
@@ -434,6 +454,65 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             leave_dashboard()
             await asyncio.sleep(0.07)
             self.assertEqual(self.runtime.blocked_until, 0)
+
+    async def test_last_card_exit_ends_learning_even_without_auto_unblock(self):
+        from unittest.mock import patch
+
+        self.storage.store = types.SimpleNamespace(async_save=AsyncMock())
+        with patch.object(runtime_module, "AUTO_UNBLOCK_GRACE_SECONDS", 0.01):
+            first = self.runtime.subscribe(lambda data: None)
+            second = self.runtime.subscribe(lambda data: None, auto_unblock=False)
+            await self.runtime.set_learning(True)
+            self.runtime.block(60)
+            first()
+            await asyncio.sleep(0.03)
+            self.assertTrue(self.runtime.learning_mode)
+            second()
+            await asyncio.sleep(0.03)
+            self.assertFalse(self.runtime.learning_mode)
+            self.assertIsNone(self.runtime.learning_started_at)
+            self.assertGreater(self.runtime.blocked_until, 0)
+
+    async def test_reconnecting_card_preserves_learning_during_grace_period(self):
+        from unittest.mock import patch
+
+        self.storage.store = types.SimpleNamespace(async_save=AsyncMock())
+        with patch.object(runtime_module, "AUTO_UNBLOCK_GRACE_SECONDS", 0.01):
+            leave = self.runtime.subscribe(lambda data: None)
+            await self.runtime.set_learning(True)
+            leave()
+            self.runtime.subscribe(lambda data: None)
+            await asyncio.sleep(0.03)
+            self.assertTrue(self.runtime.learning_mode)
+
+    async def test_missing_browser_disconnect_expires_learning_lease(self):
+        from unittest.mock import patch
+
+        self.storage.store = types.SimpleNamespace(async_save=AsyncMock())
+        with patch.object(runtime_module, "CARD_LEASE_SECONDS", 0.02), patch.object(runtime_module, "AUTO_UNBLOCK_GRACE_SECONDS", 0.01):
+            leave = self.runtime.subscribe(lambda data: None, auto_unblock=False, lease=True)
+            await self.runtime.set_learning(True)
+            await asyncio.sleep(0.05)
+            self.assertFalse(self.runtime.learning_mode)
+            self.assertFalse(self.runtime.listeners)
+            self.assertFalse(leave.renew())
+            leave()  # Delayed WebSocket cleanup is harmless.
+
+    async def test_heartbeat_keeps_other_card_learning_until_its_lease_expires(self):
+        from unittest.mock import patch
+
+        self.storage.store = types.SimpleNamespace(async_save=AsyncMock())
+        with patch.object(runtime_module, "CARD_LEASE_SECONDS", 0.08), patch.object(runtime_module, "AUTO_UNBLOCK_GRACE_SECONDS", 0.01):
+            self.runtime.subscribe(lambda data: None, lease=True)
+            live = self.runtime.subscribe(lambda data: None, lease=True)
+            await self.runtime.set_learning(True)
+            await asyncio.sleep(0.05)
+            self.assertTrue(live.renew())
+            await asyncio.sleep(0.05)
+            self.assertEqual(len(self.runtime.listeners), 1)
+            self.assertTrue(self.runtime.learning_mode)
+            await asyncio.sleep(0.06)
+            self.assertFalse(self.runtime.learning_mode)
 
     async def test_leaving_one_of_two_cards_or_auto_unblock_off_keeps_block(self):
         first = self.runtime.subscribe(lambda data: None)

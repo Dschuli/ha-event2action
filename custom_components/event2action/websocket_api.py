@@ -19,7 +19,9 @@ _SIDEBAR_CARD_CONFIG = "sidebar_card_config"
 
 def register(hass):
     websocket_api.async_register_command(hass, subscribe)
+    websocket_api.async_register_command(hass, heartbeat)
     websocket_api.async_register_command(hass, save)
+    websocket_api.async_register_command(hass, test_action)
     websocket_api.async_register_command(hass, block)
     websocket_api.async_register_command(hass, learning)
     websocket_api.async_register_command(hass, sidebar_card_config)
@@ -35,6 +37,7 @@ def get_runtime(hass, connection, msg):
 @websocket_api.websocket_command({
     vol.Required("type"): "event2action/subscribe",
     vol.Optional("auto_unblock", default=True): bool,
+    vol.Optional("client_id"): str,
 })
 @websocket_api.require_admin
 @callback
@@ -47,9 +50,26 @@ def subscribe(hass, connection, msg):
     def send(data):
         connection.send_event(msg["id"], data)
 
-    connection.subscriptions[msg["id"]] = runtime.subscribe(send, msg["auto_unblock"])
+    unsubscribe = runtime.subscribe(send, msg["auto_unblock"], lease="client_id" in msg)
+    unsubscribe.client_id = msg.get("client_id")
+    connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
-    send({**runtime.status(), "storage": runtime.storage.snapshot()})
+    send({**runtime.status(), "storage": runtime.storage.snapshot(), "subscription_snapshot": True})
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "event2action/heartbeat",
+    vol.Required("client_id"): str,
+})
+@websocket_api.require_admin
+@callback
+def heartbeat(hass, connection, msg):
+    """Renew only this connection's live card subscription."""
+    for unsubscribe in connection.subscriptions.values():
+        if getattr(unsubscribe, "client_id", None) == msg["client_id"]:
+            connection.send_result(msg["id"], {"active": unsubscribe.renew()})
+            return
+    connection.send_result(msg["id"], {"active": False})
 
 
 @websocket_api.websocket_command({
@@ -137,3 +157,32 @@ def sidebar_card_config(hass, connection, msg):
             entry, options={**entry.options, _SIDEBAR_CARD_CONFIG: msg["config"]}
         )
     connection.send_result(msg["id"], entry.options.get(_SIDEBAR_CARD_CONFIG, {}))
+
+
+@websocket_api.websocket_command({
+    vol.Required("type"): "event2action/test_action",
+    vol.Required("entity"): str,
+    vol.Required("service"): str,
+    vol.Optional("service_data", default={}): dict,
+})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def test_action(hass, connection, msg):
+    """Run an editor draft explicitly, including while incoming events are blocked."""
+    runtime = get_runtime(hass, connection, msg)
+    if runtime is None:
+        return
+    entity = msg["entity"].strip()
+    service = msg["service"].strip()
+    if (len(entity.split(".")) != 2 or not all(entity.split("."))
+            or len(service.split(".")) != 2 or not all(service.split("."))):
+        connection.send_error(msg["id"], "invalid_action", "A valid entity and domain.service are required")
+        return
+    try:
+        await runtime.execute_action({"entity": entity, "service": service,
+                                      "service_data": msg["service_data"]})
+    except Exception as err:
+        _LOGGER.exception("Event2Action test action failed")
+        connection.send_error(msg["id"], "action_failed", str(err) or "Action call failed")
+        return
+    connection.send_result(msg["id"])

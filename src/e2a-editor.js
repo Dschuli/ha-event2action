@@ -14,6 +14,9 @@ export class E2AEditor extends LitElement {
     entityDomainList: { type: Array },
     customCommonServiceDataKeys: { type: Object },
     prefillServiceData: { type: Object },
+    _testing: { state: true },
+    _testMessage: { state: true },
+    _testMessagePinned: { state: true },
     _baseline: { state: true },
     _working: { state: true },
     _cachedEntities: { state: true },
@@ -53,6 +56,7 @@ export class E2AEditor extends LitElement {
 
   disconnectedCallback() {
     super.disconnectedCallback();
+    clearTimeout(this._testMessageTimer);
     window.removeEventListener('unhandledrejection', this._boundRejectionHandler);
   }
 
@@ -120,6 +124,24 @@ export class E2AEditor extends LitElement {
     e2aLayout,
     e2aStyles,
     css`
+      .test-feedback {
+        display: block;
+        box-sizing: border-box;
+        width: 100%;
+        height: 3em;
+        margin: 1em 0;
+        overflow: auto;
+        text-align: left;
+      }
+      .test-feedback button {
+        color: inherit;
+        font: inherit;
+        background: none;
+        border: none;
+        padding: 0;
+        text-align: left;
+        cursor: pointer;
+      }
       .highlight {
         color: var(--primary-color);
       }
@@ -519,6 +541,53 @@ export class E2AEditor extends LitElement {
   // Event Handlers (User Actions)
   // ========================================
 
+  _clearTestMessage() {
+    clearTimeout(this._testMessageTimer);
+    this._testMessageTimer = undefined;
+    this._testMessage = "";
+    this._testMessagePinned = false;
+  }
+
+  _toggleTestMessage() {
+    if (!this._testMessage) return;
+    if (this._testMessagePinned) {
+      this._clearTestMessage();
+    } else {
+      clearTimeout(this._testMessageTimer);
+      this._testMessagePinned = true;
+    }
+  }
+
+  async _onTestAction() {
+    if (this._testing || this.disabled) return;
+    this._clearTestMessage();
+    try {
+      const field = this.shadowRoot?.querySelector('#service-data-input');
+      const raw = field?.value;
+      const serviceData = raw === undefined ? (this._working?.service_data ?? {})
+        : (!raw.trim() || raw.trim() === '\"\"' ? {} : JSON.parse(raw));
+      if (!serviceData || typeof serviceData !== "object" || Array.isArray(serviceData)) {
+        throw new Error("Service data must be a JSON object.");
+      }
+      if (!this._working?.entity || !this._working?.service) {
+        throw new Error("Entity and Service are required to test an action.");
+      }
+      this._testing = true;
+      await this.hass.callWS({
+        type: "event2action/test_action",
+        entity: this._working.entity,
+        service: this._working.service,
+        service_data: structuredClone(serviceData),
+      });
+      this._testMessage = "Action call completed.";
+    } catch (err) {
+      this._testMessage = `Test failed: ${err.message || "Action call failed"}`;
+    } finally {
+      this._testing = false;
+      this._testMessageTimer = setTimeout(() => this._clearTestMessage(), 5000);
+    }
+  }
+
   _onSave() {
     logger.info("Save clicked");
     this.dispatchEvent(
@@ -844,7 +913,11 @@ export class E2AEditor extends LitElement {
         </div>
 
         <div class="row-4">
+          <div class="test-feedback" role="status" aria-live="polite">
+            ${this._testMessage ? html`<button type="button" @click=${this._toggleTestMessage} aria-pressed=${!!this._testMessagePinned} title=${this._testMessagePinned ? "Click to dismiss" : "Click to keep this message"}>${this._testMessage}</button>` : null}
+          </div>
           <div class="buttons">
+            <ha-button title=${"Test action runs the current action without saving,\neven when events are blocked or the mapping is disabled."} @click=${this._onTestAction} ?disabled=${this.disabled || this._testing || !this._working?.entity || !this._working?.service}>${this._testing ? "Testing…" : "Test action"}</ha-button>
             <ha-button raised @click=${this._onSave} ?disabled=${!this._isDirty() && !this.externalDirty}>Save</ha-button>
             <ha-button @click=${this._onCancel}>Cancel</ha-button>
             <ha-button class="danger" @click=${this._onDelete} ?disabled=${!this.existing}>Delete</ha-button>

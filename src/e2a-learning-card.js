@@ -41,6 +41,10 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
     this._backendConnection = null;
     this._connectingBackend = false;
     this._backendGeneration = 0;
+    this._clientId = `e2a-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    this._lastHeartbeat = 0;
+    this._awaitingBackendSnapshot = true;
+    this._pageHidden = false;
     this._lastEvent = null;
     this._blockedUntil = 0;
     this._blockSeconds = CONFIG.DEFAULT_BLOCK_SECONDS;
@@ -152,10 +156,12 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
   _getStepBackupEntity() { return "step_backup"; }
 
   async _connectBackend() {
-    if (!this.isConnected || !this.hass?.connection || this._connectingBackend) return;
+    if (Date.now() < (this._nextBackendAttempt || 0)) return;
+    if (!this.isConnected || this._pageHidden || !this._cardIsVisible() || !this.hass?.connection || this._connectingBackend) return;
     if (this._backendConnection === this.hass.connection && this._subscribedAutoUnblock === this._autoUnblock) return;
     const generation = ++this._backendGeneration;
     this._connectingBackend = true;
+    this._awaitingBackendSnapshot = true;
     const connection = this.hass.connection;
     this._backendConnection = connection;
     this._subscribedAutoUnblock = this._autoUnblock;
@@ -164,7 +170,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
       this._unsubscribeBackend = null;
       const unsubscribe = await connection.subscribeMessage(
         data => { if (generation === this._backendGeneration) this._applyBackend(data); },
-        { type: "event2action/subscribe", auto_unblock: this._autoUnblock }
+        { type: "event2action/subscribe", auto_unblock: this._autoUnblock, client_id: this._clientId }
       );
       if (!this.isConnected || generation !== this._backendGeneration) {
         unsubscribe();
@@ -172,7 +178,11 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
       }
       this._backendConnection = connection;
       this._unsubscribeBackend = unsubscribe;
+      this._nextBackendAttempt = 0;
     } catch (err) {
+      if (generation !== this._backendGeneration) return;
+      this._backendConnection = null;
+      this._nextBackendAttempt = Date.now() + 5000;
       this._backendError = err.message || "Set up the Event2Action integration, then reload this page.";
       this.requestUpdate();
     } finally {
@@ -182,6 +192,8 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
   }
 
   _applyBackend(data) {
+    const initialSnapshot = this._awaitingBackendSnapshot || data.subscription_snapshot === true;
+    this._awaitingBackendSnapshot = false;
     const wasLearning = this._learningMode;
     const sessionChanged = data.learning_mode === true
       && this._learningStartedAt !== data.learning_started_at;
@@ -220,6 +232,12 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
     this._blockCounter = Math.ceil(remaining);
     this._backendError = null;
     this.setLastEventData();
+    if (initialSnapshot) {
+      this._lockedPcc = null;
+      this._draft = null;
+      this._original = null;
+      this._lastHandledEventTs = Math.max(this._lastHandledEventTs || 0, this._lastTs || 0);
+    }
     if (this._learningMode && !this._lockedPcc && this._hasValidLastData && this._lastTs > this._lastHandledEventTs) {
       this._start_EditMode(this._lastProto, this._lastCode, this._lastPressed);
     }
@@ -229,14 +247,70 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
   /* =========================================================
    * Lifecycle Methods (continued)
    * ========================================================= */
+  _cardIsVisible() {
+    // Layout visibility is unreliable inside HA's cached views and shadow DOM.
+    // A card belongs to the route on which it was attached.
+    return !this._viewPath || !window.location || window.location.pathname === this._viewPath;
+  }
+
+  _syncCardPresence() {
+    if (this._pageHidden || !this._cardIsVisible()) {
+      if (this._backendConnection) this._releaseBackend();
+    } else {
+      this._connectBackend();
+      this._heartbeatBackend();
+    }
+  }
+
+  async _heartbeatBackend() {
+    if (!this._unsubscribeBackend || this._heartbeatPending || Date.now() - this._lastHeartbeat < 5000) return;
+    const generation = this._backendGeneration;
+    this._heartbeatPending = true;
+    this._lastHeartbeat = Date.now();
+    try {
+      const result = await this.hass.callWS({ type: "event2action/heartbeat", client_id: this._clientId });
+      if (generation === this._backendGeneration && !result.active) {
+        this._releaseBackend();
+        this._connectBackend();
+      }
+    } catch (err) {
+      // Reconnect after a lost lease or connection; never preserve an old edit.
+      if (generation === this._backendGeneration) this._releaseBackend();
+    } finally {
+      this._heartbeatPending = false;
+    }
+  }
+
+  _releaseBackend() {
+    this._backendGeneration++;
+    if (this._unsubscribeBackend) this._unsubscribeBackend();
+    this._unsubscribeBackend = null;
+    this._backendConnection = null;
+    this._awaitingBackendSnapshot = true;
+    this._lockedPcc = null;
+    this._draft = null;
+    this._original = null;
+    this.requestUpdate();
+  }
+
   connectedCallback() {
     super.connectedCallback();
+    this._pageHidden = false;
+    this._viewPath = window.location?.pathname;
+    this._onViewChange = () => this._syncCardPresence();
+    window.addEventListener("location-changed", this._onViewChange);
+    window.addEventListener("popstate", this._onViewChange);
+    this._onPageHide = () => { this._pageHidden = true; this._releaseBackend(); };
+    this._onPageShow = () => { this._pageHidden = false; this._connectBackend(); };
+    window.addEventListener("pagehide", this._onPageHide);
+    window.addEventListener("pageshow", this._onPageShow);
     // Legacy browser state must not reactivate learning or an old block.
     try {
       localStorage.removeItem("e2a_learning_mode");
       localStorage.removeItem("e2a_block_time");
     } catch (_) { /* Browser storage is optional. */ }
     this._blockCounterInterval = setInterval(() => {
+      this._syncCardPresence();
       this._blockCounter = Math.max(0, Math.ceil(this._blockedUntil - performance.now() / 1000));
       this.requestUpdate();
     }, 1000);
@@ -244,10 +318,11 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
   }
 
   disconnectedCallback() {
-    this._backendGeneration++;
-    if (this._unsubscribeBackend) this._unsubscribeBackend();
-    this._unsubscribeBackend = null;
-    this._backendConnection = null;
+    window.removeEventListener?.("location-changed", this._onViewChange);
+    window.removeEventListener?.("popstate", this._onViewChange);
+    window.removeEventListener?.("pagehide", this._onPageHide);
+    window.removeEventListener?.("pageshow", this._onPageShow);
+    this._releaseBackend();
     clearInterval(this._blockCounterInterval);
     super.disconnectedCallback();
   }
@@ -831,7 +906,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
         ${this._renderDashboardLinks()}
 
         <!-- Learning toggle -->
-        <div class="row toolbar">
+        <div class="row row-4 toolbar">
           <div class="control-group">
             ${this._renderSwitch(
       this._learningMode,
@@ -851,7 +926,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
               ${this._undoLabel}
             </ha-button>
           </div>
-          <div class="control-group action-panel">
+          <div class="control-group">
             <ha-button class=${blocked ? "danger" : ""}
               @click=${() => blocked ? this.unBlockEvents() : this.blockEvents(this._blockSeconds)}
               title=${blocked ? "Terminate event blocking" : "Temporarily block event2action automation from acting on incoming events"}>
@@ -867,7 +942,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
               @change=${(e) => this._saveBlockSeconds(e.target.value)}
             ></ha-input>
           </div>
-          <div class="control-group action-panel">
+          <div class="control-group">
             <ha-button
               @click=${this._onExportMap}
               title="Export current mapping to JSON file"
@@ -969,10 +1044,10 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
                   <li>Channel: ${nonEditMatch.channel}</li>
                 </ul>
               `
-          : html`
+          : String(displayProto ?? "").trim() && String(displayCode ?? "").trim() ? html`
                 <p><b>Unmapped code</b></p>
                 <p>This code is not assigned yet.</p>
-              `}
+              ` : null}
         ` : null}
       </div>
     </ha-card>
@@ -1037,10 +1112,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
       overflow-wrap: anywhere;
     }
     .toolbar {
-      display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: var(--e2a-gap, 12px);
     }
     .toolbar > .control-group {
       display: flex;
@@ -1050,11 +1122,6 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
       box-sizing: border-box;
       min-width: 0;
       max-width: 100%;
-    }
-    .toolbar .action-panel {
-      background: var(--secondary-background-color);
-      padding: 8px;
-      border-radius: var(--e2a-border-radius);
     }
     .toolbar ha-button {
       max-width: 100%;

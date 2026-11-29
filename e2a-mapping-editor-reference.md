@@ -32,6 +32,12 @@ The protocol and code identify the mapping. Friendly names and organizational la
 
 Changing the target entity to a different domain clears the selected service and service data. Enabled mappings require both an entity and a service.
 
+### Test the current action
+
+Select **Test action** in the mapping editor to run the current entity, service, and service data without saving. Unsaved changes are included. Service data must be a valid JSON object.
+
+Testing works with disabled mappings and while **Block events** is active: the explicit test runs once, and incoming events remain blocked. The editor displays progress followed by the result or Home Assistant error. “Action call completed” confirms the service call completed; check the device to verify its response. Tests leave mappings, backups, and the last incoming event unchanged.
+
 ## Service data
 
 Enter a JSON object with the parameters accepted by the selected Home Assistant action.

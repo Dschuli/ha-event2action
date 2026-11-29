@@ -156,3 +156,158 @@ test("advanced sections still toggle when browser storage is unavailable", () =>
   instance._onSectionToggle("prefill", { currentTarget: { open: true } });
   assert.equal(instance._expandedSections.prefill, true);
 });
+
+function mappingEditor(timers = { setTimeout: () => 0, clearTimeout() {} }) {
+  const source = fs.readFileSync("src/e2a-editor.js", "utf8").replace("export class", "class").replace(/^import .*;\r?\n/gm, "");
+  const tags = new Map();
+  vm.runInNewContext(source, {
+    LitElement: class { requestUpdate() {} },
+    html: () => "", css: () => "", ENTITY_DOMAIN_LIST: [],
+    CUSTOM_COMMON_SERVICE_DATA_KEYS: {}, PREFILL_SERVICE_DATA: {},
+    e2aTheme: "", e2aComponents: "", e2aLayout: "", e2aStyles: "",
+    ...timers, structuredClone, logger: { info() {}, debug() {}, error() {} },
+    customElements: { get: name => tags.get(name), define: (name, value) => tags.set(name, value) },
+  });
+  const instance = new (tags.get("e2a-editor"))();
+  instance._working = { entity: "light.test", service: "light.turn_on", active: false, service_data: { brightness: 10 } };
+  return instance;
+}
+
+test("test action sends unsaved field values once and preserves the draft", async () => {
+  const instance = mappingEditor();
+  instance.shadowRoot = { querySelector: () => ({ value: '{"brightness":42}' }) };
+  const before = JSON.stringify(instance._working);
+  let calls = 0;
+  let finish;
+  instance.hass = { callWS: message => {
+    calls++;
+    assert.equal(message.type, "event2action/test_action");
+    assert.equal(message.service_data.brightness, 42);
+    return new Promise(resolve => { finish = resolve; });
+  } };
+  const pending = instance._onTestAction();
+  await instance._onTestAction();
+  assert.equal(calls, 1);
+  assert.equal(instance._testing, true);
+  finish();
+  await pending;
+  assert.equal(instance._testing, false);
+  assert.equal(instance._testMessage, "Action call completed.");
+  assert.equal(JSON.stringify(instance._working), before);
+});
+
+test("test action rejects invalid JSON and non-object data without running an old value", async () => {
+  for (const value of ['{broken', '[]', 'null', '42']) {
+    const instance = mappingEditor();
+    instance.shadowRoot = { querySelector: () => ({ value }) };
+    instance.hass = { callWS: async () => assert.fail("Invalid data must not execute") };
+    await instance._onTestAction();
+    assert.match(instance._testMessage, /Test failed:/);
+  }
+});
+
+test("test action reports backend errors and can be retried", async () => {
+  const instance = mappingEditor();
+  instance.hass = { callWS: async () => { throw new Error("Device unavailable"); } };
+  await instance._onTestAction();
+  assert.match(instance._testMessage, /Device unavailable/);
+  assert.equal(instance._testing, false);
+  instance.hass.callWS = async () => {};
+  await instance._onTestAction();
+  assert.equal(instance._testMessage, "Action call completed.");
+});
+
+
+test("test feedback expires after five seconds and clicking pins then dismisses it", async () => {
+  const pending = new Map();
+  let id = 0;
+  const instance = mappingEditor({
+    setTimeout(callback, delay) { assert.equal(delay, 5000); pending.set(++id, callback); return id; },
+    clearTimeout(key) { pending.delete(key); },
+  });
+  instance.hass = { callWS: async () => ({}) };
+  await instance._onTestAction();
+  [...pending.values()][0]();
+  assert.equal(instance._testMessage, "");
+  await instance._onTestAction();
+  instance._toggleTestMessage();
+  assert.equal(instance._testMessagePinned, true);
+  assert.equal(pending.size, 0);
+  assert.equal(instance._testMessage, "Action call completed.");
+  instance._toggleTestMessage();
+  assert.equal(instance._testMessage, "");
+  assert.equal(instance._testMessagePinned, false);
+});
+
+
+test("reconnecting card skips the stored event and edits only a new event", () => {
+  const instance = card();
+  let edits = 0;
+  instance._start_EditMode = () => { edits++; instance._lockedPcc = { proto: "1", code: "42" }; };
+  const status = {
+    learning_mode: true, learning_started_at: "2026-01-01T00:00:00Z",
+    last_event: { proto: "1", code: "42", ts: "2026-01-01T00:00:01Z" },
+    subscription_snapshot: true,
+  };
+  instance._applyBackend(status);
+  assert.equal(edits, 0);
+  instance._applyBackend({ ...status, subscription_snapshot: false,
+    last_event: { ...status.last_event, ts: "2026-01-01T00:00:02Z" } });
+  assert.equal(edits, 1);
+  instance._releaseBackend();
+  assert.equal(instance._lockedPcc, null);
+  instance._applyBackend({ ...status, last_event: { ...status.last_event, ts: "2026-01-01T00:00:02Z" } });
+  assert.equal(edits, 1);
+});
+
+
+test("a rejected card heartbeat clears the edit and reconnects", async () => {
+  const instance = card();
+  instance._lockedPcc = { proto: "1", code: "42" };
+  instance._draft = { name: "unsaved" };
+  instance._unsubscribeBackend = () => {};
+  let reconnects = 0;
+  instance._connectBackend = () => { reconnects++; };
+  instance.hass.callWS = async message => {
+    assert.equal(message.type, "event2action/heartbeat");
+    assert.equal(message.client_id, instance._clientId);
+    return { active: false };
+  };
+  await instance._heartbeatBackend();
+  assert.equal(instance._lockedPcc, null);
+  assert.equal(instance._draft, null);
+  assert.equal(reconnects, 1);
+});
+
+
+test("layout visibility cannot disconnect a card on its active route", () => {
+  const instance = card();
+  instance.checkVisibility = () => false;
+  instance.getClientRects = () => [];
+  instance._viewPath = "/event2action";
+  let connections = 0;
+  let releases = 0;
+  instance._connectBackend = () => { connections++; };
+  instance._heartbeatBackend = () => {};
+  instance._releaseBackend = () => { releases++; };
+  instance._backendConnection = {};
+  // The test's window has no location; layout alone must never stop delivery.
+  instance._syncCardPresence();
+  assert.equal(connections, 1);
+  assert.equal(releases, 0);
+});
+
+test("failed subscription clears connection state so it can be retried", async () => {
+  const instance = card();
+  instance.isConnected = true;
+  let attempts = 0;
+  instance.hass.connection.subscribeMessage = async () => {
+    attempts++;
+    throw new Error("temporary subscription failure");
+  };
+  await instance._connectBackend();
+  assert.equal(instance._backendConnection, null);
+  instance._nextBackendAttempt = 0;
+  await instance._connectBackend();
+  assert.equal(attempts, 2);
+});

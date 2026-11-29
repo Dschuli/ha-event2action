@@ -12,6 +12,7 @@ from .storage import now
 
 _LOGGER = logging.getLogger(__name__)
 AUTO_UNBLOCK_GRACE_SECONDS = 3
+CARD_LEASE_SECONDS = 20
 
 
 def normalize_rf433(data, event_type=DEFAULT_RF433_EVENT):
@@ -96,30 +97,58 @@ class Runtime:
         }
 
     @callback
-    def subscribe(self, listener, auto_unblock=True):
-        """Keep shared state across view switches; unblock after the last exit."""
+    def subscribe(self, listener, auto_unblock=True, *, lease=False):
+        """Keep state across view switches; end learning after the last exit."""
         if self._auto_unblock_handle is not None:
             self._auto_unblock_handle.cancel()
             self._auto_unblock_handle = None
         self.listeners.add(listener)
+        lease_handle = None
+        active = True
 
         @callback
         def unsubscribe():
+            nonlocal lease_handle, active
+            if not active:
+                return
+            active = False
+            if lease_handle is not None:
+                lease_handle.cancel()
+                lease_handle = None
             self.listeners.discard(listener)
-            if not self.listeners and auto_unblock and self.blocked_until:
+            if not self.listeners and (self.learning_mode or (auto_unblock and self.blocked_until)):
                 if self._auto_unblock_handle is not None:
                     self._auto_unblock_handle.cancel()
                 self._auto_unblock_handle = self.hass.loop.call_later(
-                    AUTO_UNBLOCK_GRACE_SECONDS, self._auto_unblock
+                    AUTO_UNBLOCK_GRACE_SECONDS, self._auto_unblock, auto_unblock
                 )
 
+        @callback
+        def renew():
+            nonlocal lease_handle
+            if not active:
+                return False
+            if lease_handle is not None:
+                lease_handle.cancel()
+            lease_handle = self.hass.loop.call_later(CARD_LEASE_SECONDS, unsubscribe)
+            return True
+
+        unsubscribe.renew = renew
+        if lease:
+            renew()
         return unsubscribe
 
     @callback
-    def _auto_unblock(self):
+    def _auto_unblock(self, auto_unblock=True):
         self._auto_unblock_handle = None
         if not self.listeners:
-            self.block(0)
+            self.learning_mode = False
+            self.learning_started_at = None
+            self.learning_revision = None
+            if auto_unblock:
+                self.block(0)
+            else:
+                self.notify()
 
     async def set_learning(self, enabled):
         """Start one shared learning session and capture its backup once."""
@@ -212,16 +241,20 @@ class Runtime:
                     continue
                 self._last_toggle[key] = received_at
             try:
-                domain, service = entry["service"].split(".", 1)
-                service_data = deepcopy(entry.get("service_data", {}))
-                if domain == "script" and "variables" not in service_data:
-                    service_data = {"variables": service_data}
-                await self.hass.services.async_call(
-                    domain, service, service_data, blocking=True,
-                    target={"entity_id": entry["entity"]},
-                )
+                await self.execute_action(entry)
             except Exception:  # Keep subsequent events running after action errors.
                 _LOGGER.exception("Event2Action action failed")
+
+    async def execute_action(self, entry):
+        """Execute a validated action without changing event or storage state."""
+        domain, service = entry["service"].split(".", 1)
+        service_data = deepcopy(entry.get("service_data", {}))
+        if domain == "script" and "variables" not in service_data:
+            service_data = {"variables": service_data}
+        await self.hass.services.async_call(
+            domain, service, service_data, blocking=True,
+            target={"entity_id": entry["entity"]},
+        )
 
     @callback
     def block(self, seconds):
