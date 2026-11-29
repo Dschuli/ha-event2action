@@ -18,14 +18,17 @@ A familiar remote can switch a modern plug, set a lighting scene, or run a scrip
 
 1. Open Event2Action and enable learning.
 2. Press a remote button.
-3. Choose the target entity and action, then save.
-4. Turn learning off and test the button.
+3. Choose the target entity and action, and fill in any optional fields. Select **Test action** to try it, then **Save**.
+4. Map more buttons or turn learning off.
+5. Unblock events and test the remote buttons.
 
 ## What you can do
 
 - Reuse RF433 and IR remotes, or connect Zigbee, Bluetooth, Wi-Fi, and Matter buttons through their Home Assistant integrations.
 - Map presses, double presses, and holds to lights, plugs, scenes, scripts, and automations.
 - Give mappings friendly names and configure service data in the visual editor.
+- Use **Find & edit mappings** to search and open saved mappings without pressing a remote button.
+- Use **Test action** to try the current selections before saving.
 - Block actions while learning, undo changes, and export or import maps as JSON.
 - Use the sidebar interface or add Learning Cards to dashboards. Learning and event blocking are shared across views.
 
@@ -89,13 +92,13 @@ To roll back, remove the integration and restart, restore the previous package a
 | RF433 event name | Defaults to `esphome.rf433`. Change it for a sniffer using the same payload format under another event name. |
 | Toggle repeat suppression | Ignore rapid repeats of the same toggle mapping. Default 500 ms; set to 0 to disable. |
 
-Integration settings apply immediately. Select **Adapter examples** from the card or integration settings for source setup.
+The RF433 event name and toggle repeat suppression are under **Advanced settings**. Integration settings apply immediately. Select **Adapter examples** from the card or integration settings for source setup.
 
 ## Everyday use
 
 Use **Block events** while learning if existing mappings could cause unwanted actions. Learning and blocking are independent controls. Save a mapping before switching views, as unsaved drafts belong to the open card.
 
-With **Auto unblock** enabled, closing the last card clears the block after a three-second grace period. Switching between Event2Action views during that time keeps it active. The blocking timer also expires normally.
+Closing the last card ends learning after a three-second grace period and, with **Auto unblock** enabled, clears the event block. Switching between Event2Action views during that time preserves both. The blocking timer also expires normally.
 
 The first enabled mapping for a protocol/code pair runs. Toggle repeat suppression prevents repeated radio messages from immediately toggling a device back. Other actions and learning continue to receive repeats.
 
@@ -118,7 +121,7 @@ For a hardware-free test, fire `esphome.rf433` in Developer Tools → Events wit
 
 - [Quick start](QUICKSTART.md) — Installation and your first mapping.
 - [Adapter examples](examples/adapters/EXAMPLES_README.md) — Supported sources, device setup, and custom adapters.
-- [Mapping editor reference](e2a-mapping-editor-reference.md) — Editor controls, service data, and import/export.
+- [Mapping editor reference](e2a-mapping-editor-reference.md) — Find/edit, action testing, card settings, and import/export.
 
 ## Acknowledgments
 

@@ -6,7 +6,7 @@ Use this reference while configuring mappings and card options. Installation is 
 
 1. Enable **Learning mode**. A backup is captured before the session begins.
 2. Press the button you want to map. The editor opens with its protocol and code, or with its existing mapping.
-3. Choose the **Entity** and **Service**, add any service data, and select **Save**.
+3. Choose the **Entity** and **Service**, add any service data, and use **Test action** to try it before selecting **Save**.
 4. Turn learning off and test the button with events unblocked.
 
 Use **Block events** during configuration if existing mappings could trigger unwanted actions. Learning continues while actions are blocked.
@@ -14,6 +14,14 @@ Use **Block events** during configuration if existing mappings could trigger unw
 ![Learning mode with a detected event open in the mapping editor](pictures/e2a-editor-learning-mode.png)
 
 To edit an existing mapping, enable learning and press its button again. While the editor is open, it stays on that mapping. **Cancel** discards the draft; **Delete** removes an existing mapping after confirmation. **Save** becomes available when fields change.
+
+### Find and edit saved mappings
+
+Expand **Find & edit mappings** to browse saved mappings and open one without pressing its remote button or enabling learning mode.
+
+Enter text in **Search mappings**, optionally choose fields under **Search in**, and filter by **Status** (all, active, or inactive). Search ignores letter case and matches any selected field; with no fields selected, it searches all fields. Select a result to open it in the mapping editor. **Clear** resets the search filters.
+
+![Find and edit mappings with search fields, status filters, and saved mapping results](pictures/e2a%20find%26edit%20view.png)
 
 ### Mapping fields
 
@@ -36,7 +44,9 @@ Changing the target entity to a different domain clears the selected service and
 
 Select **Test action** in the mapping editor to run the current entity, service, and service data without saving. Unsaved changes are included. Service data must be a valid JSON object.
 
-Testing works with disabled mappings and while **Block events** is active: the explicit test runs once, and incoming events remain blocked. The editor displays progress followed by the result or Home Assistant error. “Action call completed” confirms the service call completed; check the device to verify its response. Tests leave mappings, backups, and the last incoming event unchanged.
+Testing also works when the mapping is disabled or **Block events** is active; incoming events remain blocked. **Action call completed** confirms the service call, so check the device to verify its response. Errors appear in the editor.
+
+The result disappears after five seconds. Click it to keep it visible, then click again to dismiss it. Testing leaves the map, backups, and last incoming event unchanged.
 
 ## Service data
 
@@ -62,16 +72,20 @@ The RF433 sniffer project includes an optional dimmer script. A typical mapping 
 
 | Control | Restores | Available when |
 | --- | --- | --- |
-| Undo last save | The map before the latest mapping edit | Learning is on and a different step backup exists |
+| Undo last save | The map before the latest mapping edit | Learning is on, a map change has been saved in this session, and a different step backup exists |
 | Undo last session | The map before the latest learning session or import | Learning is off and a different session backup exists |
 
-Each edit replaces the step backup, so **Undo last save** provides one step of recovery. Entering learning captures the session backup once, even with multiple cards open. Review the confirmation before restoring.
+Each saved map change replaces the step backup. Entering learning captures the session backup once, even with multiple cards open. Review the confirmation before restoring.
 
-**Export Map** downloads all mapping entries as a timestamped JSON file. **Import Map** replaces the current map after confirmation and captures a session backup. Import and export are available outside learning/editing.
+Search edits with learning off do not start a session: **Undo last session** still restores the map from before the last learning session or import, rather than just the search edit. Enable learning before editing if you want **Undo last save**.
+
+**Export Map** downloads all mapping entries as a timestamped JSON file (an empty map cannot be exported). **Import Map** replaces the current map after confirmation and captures a session backup. Import and export are available outside learning/editing.
 
 For bulk changes, export, edit the JSON, and import it again. Keep the original export for recovery. Integration options and card configuration are managed separately from map exports. Older v0.1.3-beta maps need conversion before import. [Migration instructions](migration/README.md)
 
 ## Card settings
+
+Use the horizontal arrows in the card heading to switch between compact and full width. The browser remembers your choice.
 
 In the sidebar view, **Card settings** opens a dialog with **Save** and **Cancel**. Saved settings apply to the sidebar card across browsers and devices. For a dashboard card, use the dashboard's card editor; each card has its own configuration.
 
@@ -141,11 +155,11 @@ custom_common_service_data_keys:
 
 Learning mode, the blocking timer, and the latest event are shared between sidebar and dashboard cards. Save drafts before changing views. Learning starts off after a Home Assistant restart.
 
-With **Auto unblock** enabled on the last card to disconnect, the block clears after three seconds if no card reconnects. Moving between Event2Action views during that interval preserves blocking. The timer also expires normally.
+When the last card disconnects, learning ends after three seconds if no card reconnects. If that card has **Auto unblock** enabled, the block clears too. Moving between Event2Action views during that interval preserves both. After a lost connection, cleanup may take longer while the server detects the disconnect. The blocking timer also expires normally.
 
-Change the blocking duration using the card's **seconds** field. It is stored by the integration. The YAML option `default_block_seconds` can supply an initial value.
+Change the blocking duration using the card's **seconds** field. It is stored by the integration. The saved integration value takes precedence over the card YAML fallback `default_block_seconds`.
 
-**Integration settings â†’ Configure** contains the built-in adapter switches, RF433 event name, sidebar visibility, and toggle repeat suppression. Repeat suppression defaults to 500 ms and applies to repeated events for the same toggle mapping. Set it to 0 to disable. [Integration settings overview](README.md#configure)
+**Integration settings â†’ Configure** contains the built-in adapter switches and sidebar visibility. Expand **Advanced settings** for the RF433 event name and toggle repeat suppression. Repeat suppression defaults to 500 ms and applies to repeated events for the same toggle mapping. Set it to 0 to disable. [Integration settings overview](README.md#configure)
 
 ## Troubleshooting
 

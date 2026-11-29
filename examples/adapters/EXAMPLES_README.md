@@ -192,8 +192,8 @@ An adapter sends `event2action_bus` with two matching fields:
 
 | Field | Purpose |
 | --- | --- |
-| `proto` | A source name, such as `custom_remote`, keeping its codes separate from other sources. |
-| `code` | The device, button, and action information needed to identify the mapping. |
+| `proto` | A stable string source name, such as `custom_remote`, keeping its codes separate from other sources. |
+| `code` | A stable string containing the device, button, and action information needed to identify the mapping. |
 
 For example, `my_remote_button` with `{"device_id":"remote_1","button":2,"action":"PRESS"}` becomes:
 

@@ -4,12 +4,12 @@ Requires Home Assistant 2026.11 or newer and an administrator account. MQTT is n
 
 ## Upgrade an existing installation
 
-1. Export your map to JSON in the old card and retain the file.
+1. Export your map to JSON in the old card and take a Home Assistant backup. For v0.1.3-beta maps, [convert the export first](migration/README.md).
 2. Remove the old `packages/event2action.yaml` from Home Assistant's included packages and remove the standalone card/resource.
 3. Restart Home Assistant to stop the old runtime.
 4. Follow the installation steps below, then select **Import Map** in the card.
 
-Old session and step backups do not transfer. Blocking duration resets to 60 seconds. Keep custom dashboard configuration separately. Do not remove MQTT or package includes used by other integrations.
+Old session and step backups do not transfer. Blocking duration resets to 60 seconds. Keep custom dashboard configuration separately. Do not remove MQTT or package includes used by other integrations. Update automations that reference old helpers or `script.temporary_toggle`.
 
 ## Install the integration
 
@@ -24,22 +24,21 @@ You can configure the sidebar card through **Card settings** in its header. A da
 type: custom:event2action-learning-card
 ```
 
-The integration loads its card automatically; do not add a separate resource. This development branch changes distribution from Dashboard to Integration; its existing Marketplace catalog entry still needs publisher migration.
+The integration loads its card automatically; do not add a separate resource. For this development branch, install manually as described above; the HACS catalog entry still needs migration to Integration.
 
-## Integration settings
+## Settings
 
-**Show in sidebar** is enabled by default. You can hide the entry under **Settings → Devices & services → Event2Action → Configure** without restarting. The page remains available at `/event2action-learning`, and the runtime and dashboard cards continue working.
-
-### Toggle repeat suppression
-
-Open **Settings → Devices & services → Event2Action → Configure**. Set **Toggle repeat suppression (ms)** to the interval during which repeated events for the same toggle mapping should be ignored. Default: **500 ms**; **0** disables suppression. Changes apply immediately. Other mappings and non-toggle actions are unaffected; learning still receives repeated events. This option is stored with the integration and is not included in map JSON exports.
+Open **Card settings** in the sidebar header for editor options. Use **Integration settings → Configure** for built-in adapters and sidebar visibility. Under **Advanced settings**, change the RF433 event name or toggle repeat suppression (default 500 ms; 0 disables it). Changes apply immediately. [Settings reference](README.md#configure)
 
 ## Map and test a button
 
-1. Import your saved JSON, or enable learning to create mappings.
+1. If upgrading, import your saved JSON. Enable learning to create or edit mappings from button presses.
 2. Block action execution while learning if needed. Learning and blocking are separate controls.
-3. Press a button, choose its target and action, then save.
+3. Press a button and choose its target and action. Select **Test action** to try it before saving, then **Save**.
+   **Test action** runs even while events are blocked or the mapping is disabled.
 4. Turn learning off, unblock events, and test the button.
+
+To edit a saved mapping without its remote, expand **Find & edit mappings**, search, and select a result. Learning can stay off.
 
 Without hardware, fire `esphome.rf433` in Developer Tools → Events:
 
@@ -53,6 +52,6 @@ For another event source, choose an adapter from the [examples guide](examples/a
 
 The guide is also available through **Adapter examples** in the card header and integration settings.
 
-Maps and new undo snapshots persist through the HA Store API in `.storage/event2action.maps`; button execution reads memory. Do not edit that file directly. Use JSON export for a portable map backup.
+Maps and undo backups are stored locally in Home Assistant. Use **Export Map** for a portable backup; edit maps through the UI rather than the storage file.
 
 See [README.md](README.md) for storage behavior, troubleshooting, and rollback, and [the editor reference](e2a-mapping-editor-reference.md) for card options.

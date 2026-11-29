@@ -1,6 +1,6 @@
 # Mapping migration: v0.1.3-beta to v0.2.0
 
-This standalone tool converts an exported Event2Action v0.1.3-beta mapping to the v0.2.0 schema. It never changes the source file or the active Home Assistant mapping.
+This standalone tool converts an exported Event2Action v0.1.3-beta mapping to the v0.2.0 schema, also used by the current integration. It never changes the source file or the active Home Assistant mapping.
 
 ## Requirements
 
@@ -38,7 +38,7 @@ This standalone tool converts an exported Event2Action v0.1.3-beta mapping to th
    - The corresponding six-digit hexadecimal suffix
 5. The tool verifies that the full IEEE address ends with the suffix encoded in the old code. It asks again if the address does not match.
 6. Review the generated `<original-name>_v0.2.0_migrated.json` file.
-7. In Event2Action v0.2.0, use **Import Map** to import the migrated file.
+7. Use **Import Map** in the current Event2Action integration to import the migrated file. Follow the [upgrade instructions](../QUICKSTART.md#upgrade-an-existing-installation) when moving from the YAML/MQTT version.
 8. Test every mapping before removing the original export.
 
 ## Transformations
