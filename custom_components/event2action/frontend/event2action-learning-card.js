@@ -2929,6 +2929,15 @@ if (!customElements.get("event2action-panel")) {
 const _E2ALearningCard = class extends BusyOverlayMixin(s) {
   constructor() {
     super();
+    this._wideLayout = false;
+    try {
+      this._wideLayout = localStorage.getItem("e2a_card_wide_layout") === "true";
+    } catch (_2) {
+    }
+    this._searchOpen = false;
+    this._searchQuery = "";
+    this._searchFields = [];
+    this._searchStatus = "all";
     this._records = {};
     this._revision = null;
     this._backendError = "Connecting to Event2Action\u2026";
@@ -3326,7 +3335,7 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
     `;
   }
   _renderSetupIssues(issues) {
-    return x`<ha-card header="Event2Action"><div class="content">
+    return x`<ha-card class=${this._wideLayout ? "wide-layout" : ""}>${this._renderCardHeading("Event2Action")}<div class="content">
         ${this._renderDashboardLinks()}
       ${issues.map((issue) => x`<p>${issue.title}</p>${issue.items.map((item) => x`<p>${item}</p>`)}`)}
       <p>Set up Event2Action under Settings → Devices &amp; services. Reload this page after setup.</p>
@@ -3406,7 +3415,144 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
       await confirm(err.message || "Could not change learning mode.", { yes: "Ok", no: "" });
     }
   }
-  _start_EditMode(proto, code, command) {
+  _searchFieldOptions() {
+    return [
+      ["name", "Name"],
+      ["proto", "Protocol"],
+      ["code", "Code"],
+      ["remote", "Remote"],
+      ["type", "Type"],
+      ["command", "Command"],
+      ["channel", "Channel"],
+      ["entity", "Entity"],
+      ["service", "Service"],
+      ["device_ieee", "Device IEEE"],
+      ["service_data", "Service data"]
+    ].map(([value, label]) => ({ value, label }));
+  }
+  _filterMappings(map) {
+    const query = this._searchQuery.trim().toLocaleLowerCase();
+    const fields = this._searchFields.length ? this._searchFields : this._searchFieldOptions().map((option) => option.value);
+    return map.filter((entry) => {
+      if (this._searchStatus === "active" && entry.active !== true)
+        return false;
+      if (this._searchStatus === "inactive" && entry.active === true)
+        return false;
+      if (!query)
+        return true;
+      return fields.some((field) => {
+        const value = field === "command" ? entry.command || entry.button || "" : entry[field];
+        const text = value != null && typeof value === "object" ? JSON.stringify(value) : String(value != null ? value : "");
+        return text.toLocaleLowerCase().includes(query);
+      });
+    });
+  }
+  _toggleSearchField(field, checked) {
+    this._searchFields = checked ? [.../* @__PURE__ */ new Set([...this._searchFields, field])] : this._searchFields.filter((value) => value !== field);
+  }
+  _openSearchResult(entry) {
+    if (this._lockedPcc)
+      return;
+    this._start_EditMode(entry.proto, entry.code, void 0, true);
+  }
+  _renderMappingSearch(map) {
+    const results = this._filterMappings(map);
+    return x`
+      <details class="mapping-search" .open=${this._searchOpen}
+        @toggle=${(event) => {
+      this._searchOpen = event.currentTarget.open;
+    }}>
+        <summary>Find &amp; edit mappings</summary>
+        <div class="search-controls">
+          <label class="search-control">
+            <span>Search mappings</span>
+            <input class="search-input" type="search" .value=${this._searchQuery}
+              @input=${(event) => {
+      this._searchQuery = event.target.value;
+    }} />
+          </label>
+          <div class="search-control">
+            <span id="search-fields-label">Search in</span>
+            <details class="search-field-picker"
+              @keydown=${(event) => {
+      if (event.key === "Escape") {
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary").focus();
+        event.stopPropagation();
+      }
+    }}
+              @focusout=${(event) => {
+      if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+        event.currentTarget.open = false;
+    }}>
+              <summary aria-labelledby="search-fields-label search-fields-value">
+                <span id="search-fields-value">${this._searchFields.length ? this._searchFieldOptions().filter((option) => this._searchFields.includes(option.value)).map((option) => option.label).join(", ") : "All fields"}</span>
+                <ha-icon icon="mdi:chevron-down"></ha-icon>
+              </summary>
+              <div class="search-field-options" role="group" aria-label="Search fields">
+                ${this._searchFieldOptions().map((option) => x`
+                  <label>
+                    <input type="checkbox" .checked=${this._searchFields.includes(option.value)}
+                      @change=${(event) => this._toggleSearchField(option.value, event.target.checked)} />
+                    ${option.label}
+                  </label>
+                `)}
+                <div class="search-field-actions">
+                  <ha-button @click=${() => {
+      this._searchFields = [];
+    }}>All fields</ha-button>
+                  <ha-button @click=${(event) => {
+      event.currentTarget.closest("details").open = false;
+      event.currentTarget.closest("details").querySelector("summary").focus();
+    }}>Done</ha-button>
+                </div>
+              </div>
+            </details>
+          </div>
+          <label class="search-control">
+            <span>Status</span>
+            <select class="search-status" .value=${this._searchStatus}
+              @change=${(event) => {
+      this._searchStatus = event.target.value;
+    }}>
+              <option value="all">All</option>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </label>
+          <div class="search-clear">
+            <ha-button @click=${() => {
+      this._searchQuery = "";
+      this._searchFields = [];
+      this._searchStatus = "all";
+    }}>Clear</ha-button>
+          </div>
+        </div>
+        <p class="search-hint">All fields when none selected. Matches any selected field.</p>
+        <p role="status">${results.length} of ${map.length} mappings</p>
+        <div class="search-results" aria-label="Matching mappings">
+          ${results.map((entry) => {
+      var _a2, _b;
+      return x`
+            <button type="button" class="search-result" @click=${() => this._openSearchResult(entry)}
+              aria-label=${`Edit ${entry.name || `${entry.proto} / ${entry.code}`}`}>
+              <span><strong title=${`${entry.proto} / ${entry.code}`}>${entry.proto} / ${entry.code}</strong><small title=${entry.name || ""}>${entry.name || ""}</small></span>
+              <span><strong title=${entry.entity || ""}>${entry.entity || ""}</strong><small title=${this._searchActionText(entry)}>${this._searchActionText(entry)}</small></span>
+              <span><strong title=${entry.remote || ""}>${entry.remote || ""}</strong><small title=${entry.type || ""}>${entry.type || ""}</small></span>
+              <span><strong title=${`${entry.command || entry.button || ""} / ${(_a2 = entry.channel) != null ? _a2 : ""}`}>${entry.command || entry.button || ""} / ${(_b = entry.channel) != null ? _b : ""}</strong><small>${entry.active === true ? "Active" : "Inactive"}</small></span>
+            </button>
+          `;
+    })}
+        </div>
+        ${!results.length ? x`<p>${map.length ? "No matching mappings." : "No saved mappings yet."}</p>` : null}
+      </details>
+    `;
+  }
+  _searchActionText(entry) {
+    const data = this._hasValue(entry.service_data) ? typeof entry.service_data === "string" ? entry.service_data : JSON.stringify(entry.service_data) : "";
+    return [entry.service, data].filter(Boolean).join(" ");
+  }
+  _start_EditMode(proto, code, command, fromSearch = false) {
     var _a2;
     logger.info("E2ALearningCard: starting editor for ", proto, code);
     this._lockedPcc = { proto, code };
@@ -3430,7 +3576,7 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
       command: command || ""
     };
     let originalEntry = structuredClone(existing != null ? existing : baseEntry);
-    originalEntry.device_ieee = this._lastDeviceIeee || originalEntry.device_ieee || "";
+    originalEntry.device_ieee = (fromSearch ? originalEntry.device_ieee : this._lastDeviceIeee) || originalEntry.device_ieee || "";
     originalEntry.command = command || originalEntry.command || originalEntry.button || "";
     delete originalEntry.button;
     this._original = originalEntry;
@@ -3683,6 +3829,25 @@ This replaces the current map. Legacy session and step backups are not imported.
       }
     }
   }
+  _toggleCardWidth() {
+    this._wideLayout = !this._wideLayout;
+    try {
+      localStorage.setItem("e2a_card_wide_layout", String(this._wideLayout));
+    } catch (_2) {
+    }
+  }
+  _renderCardHeading(title = "Event2Action Learning") {
+    const label = this._wideLayout ? "Collapse width" : "Expand width";
+    return x`
+      <div class="card-heading">
+        <h2>${title}</h2>
+        <button type="button" class="width-toggle" @click=${this._toggleCardWidth}
+          title=${label} aria-label=${label} aria-pressed=${this._wideLayout}>
+          <ha-icon .icon=${this._wideLayout ? "mdi:arrow-collapse-horizontal" : "mdi:arrow-expand-horizontal"}></ha-icon>
+        </button>
+      </div>
+    `;
+  }
   _renderSwitch(checked, disabled, onChange) {
     if (customElements.get("ha-switch")) {
       return x`
@@ -3707,7 +3872,8 @@ This replaces the current map. Legacy session and step backups are not imported.
     var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
     if (!this.hass) {
       return x`
-        <ha-card header="Event2Action Learning">
+        <ha-card class=${this._wideLayout ? "wide-layout" : ""}>
+      ${this._renderCardHeading()}
           <div class="content">
         ${this._renderDashboardLinks()}
             <p>Loading Home Assistant state.</p>
@@ -3729,7 +3895,8 @@ This replaces the current map. Legacy session and step backups are not imported.
     const nonEditMatch = !isEditing && displayProto && displayCode ? match : null;
     const blocked = this._blockedUntil > performance.now() / 1e3;
     return x`
-    <ha-card header="Event2Action Learning">
+    <ha-card class=${this._wideLayout ? "wide-layout" : ""}>
+      ${this._renderCardHeading()}
       <div class="content">
         ${this._renderDashboardLinks()}
 
@@ -3789,6 +3956,8 @@ This replaces the current map. Legacy session and step backups are not imported.
             </ha-button>
           </div>
         </div>
+
+        ${!isEditing ? this._renderMappingSearch(map) : null}
 
         ${this._learningMode && !isEditing ? x`<p><em>Learning active – press a remote button.</em></p>` : null}
 
@@ -3886,6 +4055,11 @@ __publicField(E2ALearningCard, "properties", {
   inSidebar: { attribute: false },
   hass: { attribute: false },
   config: { attribute: false },
+  _wideLayout: { state: true },
+  _searchOpen: { state: true },
+  _searchQuery: { state: true },
+  _searchFields: { state: true },
+  _searchStatus: { state: true },
   _lockedPcc: { state: true },
   _learningMode: { state: true },
   _draft: { state: true },
@@ -3902,6 +4076,42 @@ __publicField(E2ALearningCard, "styles", [
       position: relative;
       display: block;
       }
+    ha-card {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 1240px;
+      margin-inline: auto;
+    }
+    ha-card.wide-layout { max-width: none; }
+    .card-heading {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 16px;
+    }
+    .card-heading h2 {
+      margin: 0;
+      font-size: var(--ha-card-header-font-size, 24px);
+      font-weight: normal;
+      color: var(--ha-card-header-color, var(--primary-text-color));
+    }
+    .width-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 40px;
+      height: 40px;
+      border: 0;
+      border-radius: 50%;
+      padding: 0;
+      color: var(--primary-text-color);
+      background: transparent;
+      cursor: pointer;
+    }
+    .width-toggle:hover { background: var(--secondary-background-color); }
+    .width-toggle:focus-visible { outline: 2px solid var(--primary-color); }
     .dashboard-links {
       display: flex;
       justify-content: flex-end;
@@ -3910,6 +4120,99 @@ __publicField(E2ALearningCard, "styles", [
       margin-bottom: 12px;
     }
     .dashboard-links a { color: inherit; text-underline-offset: 3px; }
+    .mapping-search { margin: 16px 0; }
+    .mapping-search summary { cursor: pointer; font-weight: 500; padding: 8px 0; }
+    .search-controls {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(120px, 0.5fr) auto;
+      align-items: center;
+      gap: var(--e2a-gap, 12px);
+      margin-top: 12px;
+    }
+    .search-controls > * { min-width: 0; }
+    .search-control { display: flex; flex-direction: column; gap: 8px; }
+    .search-control > span { line-height: 20px; font-size: 14px; }
+    .search-input,
+    .search-status,
+    .search-field-picker > summary {
+      box-sizing: border-box;
+      width: 100%;
+      height: 56px;
+      margin: 0;
+      padding: 0 12px;
+      border: 0;
+      border-bottom: 1px solid var(--secondary-text-color);
+      border-radius: 4px 4px 0 0;
+      background: var(--input-fill-color, var(--secondary-background-color));
+      color: var(--primary-text-color);
+      font: inherit;
+    }
+    .search-input:focus-visible,
+    .search-status:focus-visible,
+    .search-field-picker > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+    .search-status { color-scheme: var(--color-scheme, normal); }
+    .search-status option { background: var(--card-background-color); color: var(--primary-text-color); }
+    .search-field-picker { position: relative; }
+    .mapping-search .search-field-picker > summary {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: normal;
+      list-style: none;
+    }
+    .search-field-picker > summary::-webkit-details-marker { display: none; }
+    .search-field-picker > summary > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .search-field-picker > summary ha-icon { flex-shrink: 0; }
+    .search-field-options {
+      position: absolute;
+      top: 100%;
+      inset-inline: 0;
+      z-index: 10;
+      max-height: 320px;
+      overflow: auto;
+      padding: 8px;
+      border: 1px solid var(--divider-color);
+      border-radius: 4px;
+      background: var(--card-background-color);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+    .search-field-options label { display: flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
+    .search-field-options input { accent-color: var(--primary-color); }
+    .search-field-actions { display: flex; justify-content: space-between; gap: 8px; }
+    .search-clear { padding-top: 28px; height: 56px; display: flex; align-items: center; }
+    .search-hint { color: var(--secondary-text-color); font-size: 0.85em; }
+    .search-results { max-height: 360px; overflow: auto; }
+    .search-result {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      width: 100%;
+      padding: 10px 4px;
+      border: 0;
+      border-bottom: 1px solid var(--divider-color);
+      background: transparent;
+      color: var(--primary-text-color);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+    .search-result:hover { background: var(--secondary-background-color); }
+    .search-result:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+    .search-result span { min-width: 0; overflow-wrap: anywhere; }
+    .search-result strong,
+    .search-result small {
+      display: block;
+      min-height: 1.4em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .search-result small { color: var(--secondary-text-color); margin-top: 2px; }
+    @media (max-width: 600px) {
+      .search-controls { grid-template-columns: minmax(0, 1fr); }
+      .search-clear { padding-top: 0; }
+    }
     .mapping-heading {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 
-function card() {
+function card(storage = { getItem: () => null, setItem() {} }) {
   const source = fs.readFileSync("src/e2a-learning-card.js", "utf8").replace(/^import .*;\r?\n/gm, "");
   const tags = new Map();
   const context = {
@@ -16,7 +16,7 @@ function card() {
     setLogLevel() {}, formatDateTime: (_, value) => String(value),
     confirm: async () => true,
     customElements: { get: name => tags.get(name), define: (name, value) => tags.set(name, value) },
-    window: {}, structuredClone, Date, JSON, Set, Object, Number, performance, clearInterval,
+    window: {}, localStorage: storage, structuredClone, Date, JSON, Set, Object, Number, performance, clearInterval,
     html: (parts, ...values) => parts.reduce((text, part, i) => text + part + (values[i] ?? ""), ""),
     css: () => "", e2aTheme: "", e2aLayout: "", e2aComponents: "", e2aStyles: "",
   };
@@ -310,4 +310,154 @@ test("failed subscription clears connection state so it can be retried", async (
   instance._nextBackendAttempt = 0;
   await instance._connectBackend();
   assert.equal(attempts, 2);
+});
+
+
+function searchableCard() {
+  const instance = card();
+  instance._records.runtime.attributes.map = [
+    { proto: "rf", code: "123", name: "Living Room", remote: "Sofa", command: "Power", entity: "light.living", service: "light.toggle", device_ieee: "saved-device", active: true, service_data: { brightness: 42 } },
+    { proto: "zha", code: "456", name: "Bedroom", remote: "Bedside", button: "Dim", entity: "light.bedroom", service: "light.turn_on", active: false },
+  ];
+  return instance;
+}
+
+test("mapping search matches partial text across fields, JSON and legacy commands", () => {
+  const instance = searchableCard();
+  const map = instance._records.runtime.attributes.map;
+  for (const query of ["  LIVING  ", "sOf", "123", "saved-dev", "brightness"]) {
+    instance._searchQuery = query;
+    assert.equal(instance._filterMappings(map)[0], map[0]);
+    assert.equal(instance._filterMappings(map).length, 1);
+  }
+  instance._searchQuery = "dim";
+  assert.equal(instance._filterMappings(map)[0], map[1]);
+  instance._searchQuery = "";
+  assert.equal(instance._filterMappings(map).length, 2);
+});
+
+test("selected search fields match any chosen field and exclude other fields", () => {
+  const instance = searchableCard();
+  const map = instance._records.runtime.attributes.map;
+  instance._searchFields = ["name", "remote"];
+  instance._searchQuery = "toggle";
+  assert.equal(instance._filterMappings(map).length, 0);
+  instance._searchQuery = "bedside";
+  assert.equal(instance._filterMappings(map)[0], map[1]);
+  instance._searchQuery = "living";
+  assert.equal(instance._filterMappings(map)[0], map[0]);
+  instance._searchFields = [];
+  instance._searchQuery = "toggle";
+  assert.equal(instance._filterMappings(map)[0], map[0]);
+});
+
+test("search editing preserves saved metadata and cancel restores filtered results", async () => {
+  const instance = searchableCard();
+  const entry = instance._records.runtime.attributes.map[0];
+  instance._lastDeviceIeee = "unrelated-last-event";
+  instance._searchOpen = true;
+  instance._searchQuery = "living";
+  instance._searchFields = ["name"];
+  instance._openSearchResult(entry);
+  assert.equal(instance._learningMode, false);
+  assert.equal(instance._draft.device_ieee, "saved-device");
+  assert.equal(instance._draft.command, "Power");
+  instance._draft.name = "Changed";
+  assert.equal(entry.name, "Living Room");
+  await instance._onEditorCancel();
+  assert.equal(instance._lockedPcc, null);
+  assert.equal(instance._searchOpen, true);
+  assert.equal(instance._searchQuery, "living");
+  assert.equal(instance._searchFields[0], "name");
+  assert.match(instance.render(), /Find &amp; edit mappings/);
+  assert.match(instance.render(), /Living Room/);
+});
+
+test("saving a search result updates the mapping and retains the search", async () => {
+  const instance = searchableCard();
+  instance._searchOpen = true;
+  instance._searchQuery = "living";
+  instance._openSearchResult(instance._records.runtime.attributes.map[0]);
+  instance._draft.remote = "New remote";
+  instance.hass.callWS = async message => ({ storage: {
+    revision: 1, runtime: { map: message.map, settings: {}, last_updated: new Date().toISOString() },
+  }, learning_mode: false, last_event: null });
+  await instance._saveMap();
+  assert.equal(instance._lockedPcc, null);
+  assert.equal(instance._searchOpen, true);
+  assert.equal(instance._searchQuery, "living");
+  assert.equal(instance._filterMappings(instance._records.runtime.attributes.map)[0].remote, "New remote");
+});
+
+test("search displays empty and no-match feedback", () => {
+  const instance = searchableCard();
+  assert.match(instance._renderMappingSearch([]), /No saved mappings yet/);
+  instance._searchQuery = "nonexistent";
+  assert.match(instance.render(), /No matching mappings/);
+});
+
+
+test("card width defaults to compact and remembers expansion in this browser", () => {
+  const values = new Map();
+  const storage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) };
+  const instance = card(storage);
+  assert.equal(instance._wideLayout, false);
+  assert.match(instance.render(), /Expand width/);
+  instance._toggleCardWidth();
+  assert.equal(instance._wideLayout, true);
+  assert.match(instance.render(), /wide-layout/);
+  assert.match(instance.render(), /Collapse width/);
+  const reopened = card(storage);
+  assert.equal(reopened._wideLayout, true);
+  reopened._toggleCardWidth();
+  assert.equal(card(storage)._wideLayout, false);
+});
+
+test("width control remains usable when browser storage is blocked", () => {
+  const instance = card({ getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } });
+  assert.equal(instance._wideLayout, false);
+  instance._toggleCardWidth();
+  assert.equal(instance._wideLayout, true);
+});
+
+
+test("status filter combines with text search and treats missing active as inactive", () => {
+  const instance = searchableCard();
+  const map = instance._records.runtime.attributes.map;
+  map.push({ proto: "rf", code: "789", name: "Unconfigured" });
+  assert.equal(instance._searchStatus, "all");
+  assert.equal(instance._filterMappings(map).length, 3);
+  assert.equal(instance._searchFieldOptions().some(option => option.value === "active"), false);
+  instance._searchStatus = "active";
+  assert.equal(instance._filterMappings(map).length, 1);
+  assert.equal(instance._filterMappings(map)[0], map[0]);
+  instance._searchStatus = "inactive";
+  assert.equal(instance._filterMappings(map).length, 2);
+  instance._searchQuery = "BED";
+  instance._searchFields = ["name"];
+  assert.equal(instance._filterMappings(map)[0], map[1]);
+  assert.equal(instance._filterMappings(map).length, 1);
+  instance._searchStatus = "active";
+  assert.equal(instance._filterMappings(map).length, 0);
+  instance._searchStatus = "all";
+  assert.equal(instance._filterMappings(map).length, 1);
+});
+
+
+test("search field checklist supports several selections and individual removal", () => {
+  const instance = searchableCard();
+  const map = instance._records.runtime.attributes.map;
+  instance._toggleSearchField("remote", true);
+  instance._toggleSearchField("name", true);
+  instance._toggleSearchField("name", true);
+  assert.equal(instance._searchFields.length, 2);
+  instance._searchQuery = "bedside";
+  assert.equal(instance._filterMappings(map)[0], map[1]);
+  instance._toggleSearchField("remote", false);
+  assert.equal(instance._searchFields.length, 1);
+  assert.equal(instance._filterMappings(map).length, 0);
+  instance._toggleSearchField("name", false);
+  assert.equal(instance._filterMappings(map)[0], map[1]);
+  assert.match(instance._renderMappingSearch(map), /type="checkbox"/);
+  assert.match(instance._renderMappingSearch(map), /Done/);
 });
