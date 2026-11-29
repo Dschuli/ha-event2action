@@ -14,7 +14,7 @@ Event2Action is the missing **button-learning layer for Home Assistant**. Use it
 
 A familiar remote can switch a modern plug, set a lighting scene, or run a script. Event2Action brings those mappings into one visual interface.
 
-> This development branch packages Event2Action as a Home Assistant integration with a bundled card. The earlier YAML/MQTT version has been used daily by the author for several months. Upgrading users should export their maps and follow the migration steps below.
+> Upgrading from the earlier YAML/MQTT version? Export your maps and follow the upgrade steps below before installing the integration.
 
 ## Map a button
 
@@ -52,18 +52,22 @@ For ESPHome RF433, the author's sniffer project provides an ESP32/CC1101 receive
 
 Requires **Home Assistant 2026.11+**, an administrator account, and a working event source.
 
-1. Copy `custom_components/event2action/`, including `frontend/`, to `/config/custom_components/event2action/`.
-2. Restart Home Assistant.
-3. Add **Event2Action** under **Settings → Devices & services → Add integration**.
-4. Reload the browser and open **Event2Action** in the sidebar.
+1. Open **Settings → Marketplace → Add from link** and enter `https://github.com/Dschuli/ha-event2action`.
+2. Connect GitHub if prompted and choose **Integration** if asked for the type.
+3. Open Event2Action's Marketplace page and select **Install**.
+4. Restart Home Assistant if prompted. For a new setup, add **Event2Action** under **Settings → Devices & services → Add integration**.
+5. Reload the browser and open **Event2Action** in the sidebar.
 
-The integration loads the bundled card automatically. To add a dashboard card, use:
+Catalog admission is pending; use the custom-repository link above in the meantime. If Event2Action is already configured from a manual installation, keep that setup, install through Marketplace, and restart Home Assistant. There is no need to add the integration or import your mappings again.
 
-```yaml
-type: custom:event2action-learning-card
-```
+<details>
+<summary>Manual installation alternative</summary>
 
-For this development branch, use the manual installation above. HACS distribution is moving from Dashboard to Integration, and the catalog entry still requires migration.
+Copy `custom_components/event2action/`, including `frontend/`, to `/config/custom_components/event2action/`. Restart Home Assistant, then follow steps 4–5 above to add and open the integration.
+
+</details>
+
+The integration loads the bundled card automatically; do not add a separate resource. For an optional dashboard view, follow [Add a dashboard panel view](QUICKSTART.md#optional-add-a-dashboard-panel-view).
 
 <details>
 <summary>Upgrade from the YAML/MQTT version</summary>
@@ -73,7 +77,7 @@ For this development branch, use the manual installation above. HACS distributio
 3. Restart Home Assistant to stop the old runtime, then install the integration.
 4. Select **Import Map** and test representative buttons.
 
-Old undo backups do not transfer. Blocking duration starts at 60 seconds, and learning starts off. Keep MQTT and package includes used by other integrations. Automations referencing old helpers or `script.temporary_toggle` need updating.
+Old undo backups and blocking duration settings do not transfer.
 
 Maps from **v0.1.3-beta** need conversion before import. [Migration guide](migration/README.md)
 

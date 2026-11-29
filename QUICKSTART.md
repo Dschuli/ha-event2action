@@ -2,7 +2,9 @@
 
 Requires Home Assistant 2026.11 or newer and an administrator account. MQTT is not required.
 
-## Upgrade an existing installation
+<a id="upgrade-an-existing-installation"></a>
+
+## Upgrade from the YAML/MQTT version
 
 1. Export your map to JSON in the old card and take a Home Assistant backup. For v0.1.3-beta maps, [convert the export first](migration/README.md).
 2. Remove the old `packages/event2action.yaml` from Home Assistant's included packages and remove the standalone card/resource.
@@ -13,18 +15,33 @@ Old session and step backups do not transfer. Blocking duration resets to 60 sec
 
 ## Install the integration
 
-1. Copy this repository's `custom_components/event2action/` folder, including `frontend/`, to `/config/custom_components/event2action/`.
-2. Restart Home Assistant.
-3. Select **Settings → Devices & services → Add integration → Event2Action**.
-4. Reload the browser and open **Event2Action** in the sidebar. The full-page learning card is created automatically.
+1. Open **Settings → Marketplace → Add from link** and enter `https://github.com/Dschuli/ha-event2action`.
+2. Connect GitHub if prompted; choose **Integration** if asked for the type.
+3. Open Event2Action's Marketplace page and select **Install**. Restart Home Assistant if prompted.
+4. For a new setup, select **Settings → Devices & services → Add integration → Event2Action**.
+5. Reload the browser and open **Event2Action** in the sidebar.
 
-You can configure the sidebar card through **Card settings** in its header. A dashboard card is optional:
+Already configured from a manual installation? Keep the existing setup, install through Marketplace, and restart HA. Do not add the integration or import mappings again.
 
-```yaml
-type: custom:event2action-learning-card
-```
+Catalog admission is pending. The custom-repository method works now; [manual installation](README.md#install) is also available.
 
-The integration loads its card automatically; do not add a separate resource. For this development branch, install manually as described above; the HACS catalog entry still needs migration to Integration.
+You can configure the sidebar card through **Card settings** in its header. The integration loads its card automatically; do not add a separate resource.
+
+## Optional: add a dashboard panel view
+
+The sidebar page is ready to use. If you prefer Event2Action inside a dashboard, give it a dedicated **Panel (single card)** view so the mapping editor has enough space.
+
+1. Open your dashboard and enter **Edit dashboard**.
+2. Add a new view. Set its title to **Event2Action** and its layout to **Panel (single card)**. Suggested settings: **Icon** `mdi:remote` and **URL** `event2action` (the view's URL path). Save the view settings.
+3. In the new view, select **Add card → Manual** and enter:
+
+   ```yaml
+   type: custom:event2action-learning-card
+   ```
+
+4. Save the card and finish editing the dashboard.
+
+The YAML above configures the card, not the view settings. Keep this as the view's only card. Configure it through the card editor; dashboard card settings are separate from the sidebar's **Card settings**.
 
 ## Settings
 

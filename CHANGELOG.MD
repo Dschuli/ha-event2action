@@ -2,6 +2,12 @@
 
 All notable changes to Event2Action are documented in this file.
 
+## v0.3.1
+
+### Changed
+
+- Added marketplace tag and other small changes to the documentation.
+
 ## v0.3.0
 
 ### Breaking changes and upgrading
