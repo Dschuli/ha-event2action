@@ -7,6 +7,7 @@ All notable changes to Event2Action are documented in this file.
 ### Changed
 
 - Added marketplace tag and other small changes to the documentation.
+- Added Tasmota RCSwitch adapter
 
 ## v0.3.0
 

@@ -1,0 +1,48 @@
+# Paste into ONE new Home Assistant automation's YAML editor.
+# EXAMPLE NEEDS HARDWARE TESTING. Requires Tasmota's GPIO RFrecv (RC-Switch)
+# driver and Home Assistant's MQTT integration connected to the same broker.
+# Replace the trigger topic with the exact topic observed for a real RF press.
+# Both Tasmota receiver types publish RfReceived, so use a topic per receiver.
+# Publish RF messages without retain and clear old retained messages first.
+# This file is not loaded automatically by the integration.
+
+alias: Event2Action Tasmota GPIO RC-Switch adapter (example)
+description: Forward decoded RF codes from a Tasmota GPIO receiver over MQTT.
+initial_state: false  # Enable deliberately; remove when ready to retain on/off state.
+
+triggers:
+  - trigger: mqtt
+    topic: "tele/YOUR_RF_RECEIVER_TOPIC/RESULT"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {% set payload = trigger.payload_json | default(none) %}
+      {% set rf = payload.get('RfReceived') if payload is mapping else none %}
+      {% set data = rf.get('Data') if rf is mapping else none %}
+      {{ rf is mapping
+         and rf.get('Protocol') is integer and rf.Protocol > 0
+         and rf.get('Bits') is integer and rf.Bits > 0
+         and ((data is string and (data | trim | regex_match('^(0[xX])?[0-9a-fA-F]+$')))
+              or (data is integer and data >= 0)) }}
+
+actions:
+  - variables:
+      # SetOption28 selects a hex string (0) or a decimal JSON integer (1).
+      source_value: >-
+        {% set data = trigger.payload_json.RfReceived.Data %}
+        {{ data | trim | int(base=16) if data is string else data }}
+
+  - event: event2action_bus
+    event_data:
+      proto: tasmota_rcswitch
+      # Pulse timing can vary between receptions.
+      code: >-
+        {% set rf = trigger.payload_json.RfReceived %}
+        {{ trigger.topic ~ '/' ~ rf.Protocol ~ '/' ~ rf.Bits ~ '/' ~ ('%X' | format(source_value | int)) }}
+      device_ieee: "{{ trigger.topic }}"
+      command: "RF {{ '%X' | format(source_value | int) }}"
+
+# Forward each received message; no generic debounce that might drop presses.
+mode: queued
+max: 10

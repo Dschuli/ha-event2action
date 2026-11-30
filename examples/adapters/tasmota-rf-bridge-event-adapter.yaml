@@ -6,7 +6,7 @@
 # Handles decoded RfReceived.Data, not Portisch RfRaw.Data sniffing frames.
 # Ensure this topic is not retained and clear old retained messages before use:
 # HA's MQTT trigger cannot distinguish a retained replay from a live RF press.
-# Do not run overlapping adapters forwarding the same received RF messages.
+# Use an exact topic to select this bridge. A wildcard can match other receivers.
 # This file is not loaded automatically by the integration.
 
 alias: Event2Action Tasmota Sonoff RF Bridge adapter (example)
@@ -23,6 +23,8 @@ conditions:
       {{ trigger.payload_json is defined
          and trigger.payload_json is mapping
          and trigger.payload_json.get('RfReceived') is mapping
+         and 'Protocol' not in trigger.payload_json.RfReceived
+         and 'Bits' not in trigger.payload_json.RfReceived
          and trigger.payload_json.RfReceived.get('Data') is string
          and (trigger.payload_json.RfReceived.Data | trim
               | regex_match('^(0[xX])?[0-9a-fA-F]+$')) }}

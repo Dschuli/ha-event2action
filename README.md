@@ -41,7 +41,7 @@ Mappings and backups are stored locally in Home Assistant. MQTT is needed only f
 | Setup | Sources |
 | --- | --- |
 | Built in | ESPHome RF433 and ZHA |
-| Example adapters | Zigbee2MQTT, Matter, Tasmota RF Bridge, OpenMQTTGateway, Shelly Button1, Shelly BLU RC Button 4, and Flic |
+| Example adapters | Zigbee2MQTT, Matter, Sonoff RF Bridge and GPIO RC-Switch via Tasmota, OpenMQTTGateway, Shelly Button1, Shelly BLU RC Button 4, and Flic |
 | Custom adapter | Other HA events, MQTT messages, and IR receivers, depending on their output |
 
 An adapter converts a button event into the code Event2Action learns. The examples guide has the full source list, IKEA guidance, and setup instructions. Copy-and-edit examples need testing on physical devices. [Browse adapter examples](examples/adapters/EXAMPLES_README.md)

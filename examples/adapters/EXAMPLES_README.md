@@ -11,6 +11,7 @@ Start with a working device in Home Assistant, then choose the adapter for its c
 | Zigbee buttons and scene switches via Zigbee2MQTT | [Example YAML code provided](zigbee2mqtt-event-adapter.yaml) \* |
 | Matter buttons and remotes exposed as HA event entities | [Example YAML code provided](matter-event-adapter.yaml) \* |
 | Sonoff RF Bridge running Tasmota (decoded RF codes via MQTT) | [Example YAML code provided](tasmota-rf-bridge-event-adapter.yaml) \* |
+| Tasmota GPIO RF receiver with RC-Switch (decoded RF codes via MQTT) | [Example YAML code provided](tasmota-rcswitch-event-adapter.yaml) \* |
 | OpenMQTTGateway with RCSwitch (decoded RF codes via MQTT) | [Example YAML code provided](openmqttgateway-rcswitch-event-adapter.yaml) \* |
 | Shelly Button1 via the HA Shelly integration (Wi-Fi) | [Example YAML code provided](shelly-button1-event-adapter.yaml) \* |
 | Shelly BLU RC Button 4 via BTHome (Bluetooth) | [Example YAML code provided](shelly-blu-rc-button4-event-adapter.yaml) \* |
@@ -150,11 +151,25 @@ Use [tasmota-rf-bridge-event-adapter.yaml](tasmota-rf-bridge-event-adapter.yaml)
 
 Press a remote button and copy the MQTT topic carrying `RfReceived.Data` into the trigger. The default layout is `tele/<bridge_topic>/RESULT`; custom FullTopic settings may differ.
 
+Use the exact topic for each Tasmota receiver. A wildcard such as `tele/+/RESULT` can also subscribe to other receivers. The bridge adapter skips payloads containing the GPIO receiver's `Protocol` or `Bits` fields.
+
 A message on `tele/rf_bridge/RESULT` with `RfReceived.Data: "8D9EE7"` produces protocol `tasmota_rf_bridge`, code `tele/rf_bridge/RESULT/8D9EE7`. Hex values are uppercased, an optional `0x` prefix is removed, and leading zeros are preserved.
 
 The example handles decoded RF codes. Portisch `RfRaw.Data` frames need a different decoder. One bridge can receive many remotes. If several bridges hear the same press, select one to forward it. Changing the topic requires relearning affected mappings.
 
 References — [Tasmota RF Bridge](https://tasmota.github.io/docs/devices/Sonoff-RF-Bridge-433/), [Tasmota RF rules](https://tasmota.github.io/docs/Rules/).
+
+### Tasmota GPIO RF receiver with RC-Switch example
+
+Use [tasmota-rcswitch-event-adapter.yaml](tasmota-rcswitch-event-adapter.yaml) with a Tasmota build that supports RC-Switch, an RF receiver connected to a GPIO configured as `RFrecv`, and HA's MQTT integration.
+
+Press a remote button and enter the exact MQTT topic that carries `RfReceived.Data`, `RfReceived.Protocol`, and `RfReceived.Bits`. The default layout is `tele/<receiver_topic>/RESULT`. Use the observed topic if your MQTT layout differs.
+
+On `tele/rf_receiver/RESULT`, the payload `{"RfReceived":{"Data":"0x7028D2","Protocol":1,"Bits":24,"Pulse":238}}` produces protocol `tasmota_rcswitch` and code `tele/rf_receiver/RESULT/1/24/7028D2`.
+
+Including the protocol and bit length distinguishes signals that share the same data value. `Pulse` can vary between receptions and is excluded from the code. Hexadecimal strings and decimal JSON integers from `SetOption28` produce the same code. Changing the receiver topic requires relearning its mappings. If several receivers hear the same press, select one to forward it.
+
+References — [Tasmota RC-Switch driver setup](https://tasmota.github.io/docs/RF-Transceiver/), [RF payload and decimal output](https://tasmota.github.io/docs/RF-Protocol/).
 
 ### OpenMQTTGateway with RCSwitch example
 
