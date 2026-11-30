@@ -1,6 +1,6 @@
 {
   "name": "ha-event2action",
-  "version": "0.3.0",
+  "version": "0.3.2",
   "description": "Event2Action Home Assistant integration and learning card with local HA storage.",
   "main": "vite.config.js",
   "scripts": {

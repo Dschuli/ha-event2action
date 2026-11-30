@@ -2,6 +2,12 @@
 
 All notable changes to Event2Action are documented in this file.
 
+## v0.3.2
+
+### Fixed
+
+- Aligned the integration manifest version with the GitHub release tag.
+
 ## v0.3.1
 
 ### Changed
