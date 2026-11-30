@@ -1,6 +1,7 @@
 {
   "domain": "event2action",
   "name": "Event2Action",
+  "categories": ["buttons_remotes"],
   "codeowners": [
     "@Dschuli"
   ],
