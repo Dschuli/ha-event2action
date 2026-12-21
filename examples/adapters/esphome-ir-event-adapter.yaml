@@ -1,0 +1,25 @@
+# Paste into the YAML editor of a single Home Assistant automation.
+# Event2Action matches proto + code. Include the receiver for room-specific mappings.
+alias: Event2Action ESPHome IR adapter
+initial_state: false
+triggers:
+  - trigger: event
+    event_type: esphome.ir_received
+    event_data:
+      source: ir
+conditions:
+  - condition: template
+    value_template: >-
+      {% set d = trigger.event.data %}
+      {{ d.get('device_ieee') is not none and d.device_ieee | string | trim != ''
+         and d.get('protocol') is not none and d.protocol | string | trim != ''
+         and d.get('code') is not none and d.code | string | trim != '' }}
+actions:
+  - event: event2action_bus
+    event_data:
+      proto: "ir_{{ trigger.event.data.protocol | trim | lower }}"
+      code: "{{ trigger.event.data.device_ieee | trim | lower }}/{{ trigger.event.data.code | trim }}"
+      device_ieee: "{{ trigger.event.data.device_ieee }}"
+      command: "{{ trigger.event.data.get('command', '') }}"
+mode: queued
+max: 10
