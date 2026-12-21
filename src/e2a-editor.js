@@ -559,7 +559,7 @@ export class E2AEditor extends LitElement {
   }
 
   async _onTestAction() {
-    if (this._testing || this.disabled) return;
+    if (this._testing || this.disabled || this.draft?.replay_only) return;
     this._clearTestMessage();
     try {
       const field = this.shadowRoot?.querySelector('#service-data-input');
@@ -682,7 +682,7 @@ export class E2AEditor extends LitElement {
       : ENTITY_DOMAIN_LIST;
 
     return html`
-        ${this._entityCacheError ? html`
+        ${this._entityCacheError && !this.draft.replay_only ? html`
           <div class="row">
             <ha-alert alert-type="warning">
               ${this._entityCacheError}
@@ -690,6 +690,9 @@ export class E2AEditor extends LitElement {
           </div>
         ` : ''}
         <div class="row">
+          ${this.draft.replay_only ? html`
+            <p>Save this IR command without running an action when received. IR transmission is not available yet.</p>
+          ` : html`
           <div class="row-4">
             <ha-selector
               .hass=${this.hass}
@@ -847,6 +850,7 @@ export class E2AEditor extends LitElement {
               </div>
             ` : html`<div></div>`}
           </div>
+          `}
         <div>Optional data:</div>
         <div class="row row-4">
           <ha-selector
@@ -914,10 +918,12 @@ export class E2AEditor extends LitElement {
 
         <div class="row-4">
           <div class="test-feedback" role="status" aria-live="polite">
-            ${this._testMessage ? html`<button type="button" @click=${this._toggleTestMessage} aria-pressed=${!!this._testMessagePinned} title=${this._testMessagePinned ? "Click to dismiss" : "Click to keep this message"}>${this._testMessage}</button>` : null}
+            ${!this.draft.replay_only && this._testMessage ? html`<button type="button" @click=${this._toggleTestMessage} aria-pressed=${!!this._testMessagePinned} title=${this._testMessagePinned ? "Click to dismiss" : "Click to keep this message"}>${this._testMessage}</button>` : null}
           </div>
           <div class="buttons">
-            <ha-button title=${"Test action runs the current action without saving,\neven when events are blocked or the mapping is disabled."} @click=${this._onTestAction} ?disabled=${this.disabled || this._testing || !this._working?.entity || !this._working?.service}>${this._testing ? "Testing…" : "Test action"}</ha-button>
+            ${!this.draft.replay_only ? html`
+            <ha-button title=${"Test action runs the current action without saving,\neven when events are blocked or the mapping is disabled."} @click=${this._onTestAction} ?disabled=${this.disabled || this._testing || !this._working?.entity || !this._working?.service}>${this._testing ? "Testing..." : "Test action"}</ha-button>
+            ` : null}
             <ha-button raised @click=${this._onSave} ?disabled=${!this._isDirty() && !this.externalDirty}>Save</ha-button>
             <ha-button @click=${this._onCancel}>Cancel</ha-button>
             <ha-button class="danger" @click=${this._onDelete} ?disabled=${!this.existing}>Delete</ha-button>

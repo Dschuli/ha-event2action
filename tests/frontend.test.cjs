@@ -28,6 +28,107 @@ function card(storage = { getItem: () => null, setItem() {} }) {
   return result;
 }
 
+const irEvent = {
+  proto: "NEC", code: "0x00FF:0x16E9", command: "0x16E9", source: "ir",
+  device_ieee: "abc", device_id: "ha-id", transceiver: "Hall",
+  raw: "9000,-4500,560", carrier_hz: "38000",
+};
+
+function learnIR(instance, event = irEvent, ts = "2026-01-01T00:00:01Z") {
+  instance._applyBackend({
+    learning_mode: true, learning_started_at: "2026-01-01T00:00:00Z",
+    last_event: { ...event, ts },
+  });
+}
+
+test("IR save uses the locked capture even after another press", async () => {
+  const instance = card();
+  learnIR(instance);
+  learnIR(instance, { ...irEvent, raw: "123,-456", transceiver: "Kitchen" }, "2026-01-01T00:00:02Z");
+  instance._draft.active = false;
+  let saved;
+  instance.hass.callWS = async message => {
+    saved = JSON.parse(JSON.stringify(message.map[0]));
+    return { learning_mode: false, last_event: null };
+  };
+  await instance._saveMap();
+  for (const [key, value] of Object.entries(irEvent)) assert.equal(saved[key], value);
+  assert.equal(saved.ts, undefined);
+});
+
+test("learning fills missing metadata on an old mapping only in the draft", () => {
+  const instance = card();
+  const entry = { proto: irEvent.proto, code: irEvent.code, device_ieee: "abc", name: "TV" };
+  instance._records.runtime.attributes.map.push(entry);
+  learnIR(instance);
+  assert.equal(instance._isDirty(), true);
+  assert.equal(instance._draft.raw, irEvent.raw);
+  assert.equal(instance._draft.name, "TV");
+  assert.equal(entry.raw, undefined);
+});
+
+test("another receiver and search edits leave saved IR details intact", () => {
+  const instance = card();
+  instance._records.runtime.attributes.map.push({ ...irEvent });
+  learnIR(instance, { ...irEvent, device_ieee: "def", transceiver: "Kitchen", raw: "123,-456" });
+  assert.equal(instance._isDirty(), false);
+  for (const [key, value] of Object.entries(irEvent)) assert.equal(instance._draft[key], value);
+  const legacy = { proto: "1", code: "42", device_ieee: "rf" };
+  instance._records.runtime.attributes.map.push(legacy);
+  instance._start_EditMode("1", "42", undefined, true);
+  assert.equal(instance._draft.raw, undefined);
+  assert.equal(instance._draft.source, undefined);
+});
+
+test("last event renders optional fields and collapsed IR details", () => {
+  const instance = card();
+  instance._applyBackend({ last_event: { ...irEvent, ts: "2026-01-01T00:00:01Z" } });
+  const view = instance.render();
+  for (const value of ["IR", "Hall", "NEC", irEvent.code, irEvent.command, "ha-id", "abc", "38 kHz", "3 pulses"]) {
+    assert.ok(view.includes(`<dd>${value}</dd>`), value);
+  }
+  assert.match(view, /<details class="capture-details" @toggle/);
+  assert.match(view, /<textarea readonly[^>]*9000,-4500,560/);
+  assert.match(view, /Copy timings/);
+  const legacy = instance._renderCapture({ proto: "1", code: "42", device_ieee: "0" });
+  assert.doesNotMatch(legacy, /Technical details|Source|Transceiver|Command|undefined/);
+  assert.match(instance._renderCapture({ source: "rf433" }), /RF433/);
+  assert.match(instance._renderCapture({ source: "zha" }), /ZHA/);
+});
+
+test("learning and search show locked receiver information", () => {
+  const instance = card();
+  learnIR(instance);
+  learnIR(instance, { ...irEvent, transceiver: "Kitchen" }, "2026-01-01T00:00:02Z");
+  assert.match(instance.render(), /<dd>Hall<\/dd>/);
+  const saved = card();
+  saved._records.runtime.attributes.map.push(irEvent);
+  saved._lastEvent = { ...irEvent, transceiver: "Kitchen" };
+  saved._openSearchResult(irEvent);
+  assert.match(saved.render(), /<dd>Hall<\/dd>/);
+  assert.doesNotMatch(saved.render(), /<dd>Kitchen<\/dd>/);
+});
+
+test("source and transceiver are searchable independently", () => {
+  const instance = card();
+  const entries = [irEvent, { source: "rf433", transceiver: "IR room" }];
+  instance._searchQuery = "ir";
+  assert.equal(instance._filterMappings(entries).length, 2);
+  instance._searchFields = ["source"];
+  assert.equal(instance._filterMappings(entries)[0], irEvent);
+  instance._searchFields = ["transceiver"];
+  assert.equal(instance._filterMappings(entries)[0], entries[1]);
+});
+
+test("timings remain selectable when clipboard access is unavailable", async () => {
+  const instance = card();
+  let selected = false;
+  const field = { value: irEvent.raw, focus() {}, select() { selected = true; } };
+  await instance._copyTimings({ currentTarget: { parentElement: { querySelector: () => field } } });
+  assert.equal(selected, true);
+  assert.match(instance._renderCapture(irEvent), /Copy manually/);
+});
+
 test("fresh install exposes import before receiving a hardware event", () => {
   const instance = card();
   assert.equal(instance._hasValidLastData, false);
@@ -172,6 +273,67 @@ function mappingEditor(timers = { setTimeout: () => 0, clearTimeout() {} }) {
   instance._working = { entity: "light.test", service: "light.turn_on", active: false, service_data: { brightness: 10 } };
   return instance;
 }
+
+test("replay only saves an IR capture without an action and has its own search status", async () => {
+  const instance = card();
+  learnIR(instance);
+  instance._setReplayOnly(true);
+  assert.match(instance.render(), /Replay only/);
+  assert.doesNotMatch(instance.render(), /<span>Enabled/);
+  let saved;
+  instance.hass.callWS = async message => {
+    saved = message.map[0];
+    return { learning_mode: false, last_event: null };
+  };
+  await instance._onEditorSave();
+  assert.equal(saved.replay_only, true);
+  assert.equal(saved.active, false);
+  assert.equal(saved.raw, irEvent.raw);
+  assert.ok(!saved.entity && !saved.service);
+  const map = [saved, { active: false }, { active: true }];
+  instance._searchStatus = "replay";
+  assert.equal(instance._filterMappings(map).length, 1);
+  assert.equal(instance._filterMappings(map)[0], saved);
+  instance._searchStatus = "inactive";
+  assert.equal(instance._filterMappings(map).length, 1);
+  instance._openSearchResult(saved);
+});
+
+test("converting an IR action retains its settings and leaves it disabled on return", async () => {
+  const instance = card();
+  const entry = { ...irEvent, active: true, service: "light.toggle", entity: "light.tv" };
+  instance._records.runtime.attributes.map.push(entry);
+  instance._openSearchResult(entry);
+  instance._setReplayOnly(true);
+  instance._setReplayOnly(false);
+  assert.equal(instance._isDirty(), false);
+  instance._setReplayOnly(true);
+  instance.hass.callWS = async message => ({ storage: {
+    revision: 1, runtime: { map: message.map, settings: {}, last_updated: new Date().toISOString() },
+  }, learning_mode: false, last_event: null });
+  await instance._onEditorSave();
+  instance._openSearchResult(instance._records.runtime.attributes.map[0]);
+  assert.equal(instance._draft.replay_only, true);
+  instance._setReplayOnly(false);
+  assert.equal(instance._draft.active, false);
+  assert.equal(instance._draft.service, entry.service);
+  assert.equal(instance._draft.entity, entry.entity);
+});
+
+test("replay editor hides action controls and cannot test a retained action", async () => {
+  const instance = mappingEditor({
+    html: (parts, ...values) => parts.reduce((s, part, i) => s + part + (values[i] ?? ""), ""),
+  });
+  let calls = 0;
+  instance.hass = { callWS: () => { calls++; } };
+  instance.draft = { ...irEvent, replay_only: true };
+  const view = instance.render();
+  assert.doesNotMatch(view, /Test action|service-data-input|\.label=Entity/);
+  assert.match(view, /\.label=Remote/);
+  assert.match(view, />Save</);
+  await instance._onTestAction();
+  assert.equal(calls, 0);
+});
 
 test("test action sends unsaved field values once and preserves the draft", async () => {
   const instance = mappingEditor();

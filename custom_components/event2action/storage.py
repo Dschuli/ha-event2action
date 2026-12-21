@@ -4,12 +4,32 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 import math
+import re
 
 from .const import DEFAULT_BLOCK_SECONDS
 
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _validate_replay(entry, prefix):
+    if entry.get("active"):
+        raise ValueError(f"{prefix}: replay-only mappings cannot be active")
+    label = entry.get("transceiver")
+    if entry.get("source") != "ir" or not isinstance(label, str) or not label.strip():
+        raise ValueError(f"{prefix}: replay requires an IR transceiver label")
+    carrier = entry.get("carrier_hz")
+    if not re.fullmatch(r"[1-9][0-9]*", str(carrier)):
+        raise ValueError(f"{prefix}: replay requires a positive carrier frequency in Hz")
+    raw = entry.get("raw")
+    timings = raw.split(",") if isinstance(raw, str) else []
+    if len(timings) < 2:
+        raise ValueError(f"{prefix}: replay requires raw IR timings")
+    # ESPHome reports alternating marks and spaces in signed microseconds.
+    if any(not re.fullmatch(r"-[1-9][0-9]*" if i % 2 else r"[1-9][0-9]*", t.strip())
+           for i, t in enumerate(timings)):
+        raise ValueError(f"{prefix}: replay requires alternating positive and negative IR timings")
 
 
 def validate_map(value):
@@ -26,6 +46,10 @@ def validate_map(value):
                 raise ValueError(f"{prefix}: {key} must be a nonempty string")
         if not isinstance(entry.get("active", False), bool):
             raise ValueError(f"{prefix}: active must be a boolean")
+        if not isinstance(entry.get("replay_only", False), bool):
+            raise ValueError(f"{prefix}: replay_only must be a boolean")
+        if entry.get("replay_only"):
+            _validate_replay(entry, prefix)
         if not isinstance(entry.get("service_data", {}), dict):
             raise ValueError(f"{prefix}: service_data must be an object")
         if entry.get("active") is True:

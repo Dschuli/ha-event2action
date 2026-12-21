@@ -112,6 +112,33 @@ class StorageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restarted.data["step_backup"]["map"], [])
         self.assertIsNone(restarted.data["session_backup"])
 
+    async def test_ir_and_legacy_maps_survive_restart_and_undo(self):
+        entries = [mapping(), mapping(proto="NEC", code="0x00FF:0x16E9", source="ir",
+                                      transceiver="Hall", device_id="ha-id", device_ieee="abc",
+                                      raw="9000,-4500,560", carrier_hz="38000")]
+        await self.storage.save("runtime", entries, None, 0)
+        await self.storage.save("runtime", [], None, 1, capture_session=True)
+        restarted = storage_module.MapStorage(self.store)
+        await restarted.load()
+        for slot in ("step_backup", "session_backup"):
+            self.assertEqual(restarted.data[slot]["map"], entries)
+        await restarted.save("runtime", restarted.data["step_backup"]["map"], None, 2)
+        self.assertEqual(restarted.data["runtime"]["map"], entries)
+
+    async def test_replay_only_without_action_survives_restart(self):
+        entry = dict(proto="NEC", code="42", source="ir", replay_only=True, active=False,
+                     transceiver="Hall", raw="9000,-4500,560", carrier_hz="38000")
+        await self.storage.save("runtime", [entry], None, 0)
+        restarted = storage_module.MapStorage(self.store)
+        await restarted.load()
+        self.assertEqual(restarted.data["runtime"]["map"], [entry])
+        for change in (dict(active=True), dict(source="rf433"), dict(replay_only="true"),
+                       dict(transceiver=" "), dict(raw=""), dict(raw="12,34"), dict(raw="x,-2"),
+                       dict(carrier_hz=0), dict(carrier_hz="38k")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                await restarted.save("runtime", [{**entry, **change}], None, 1)
+        self.assertEqual(restarted.data["revision"], 1)
+
     async def test_failure_preserves_map_backup_and_revision(self):
         await self.storage.save("runtime", [mapping()], None, 0)
         previous = self.storage.snapshot()
@@ -217,6 +244,34 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def dispatch(self, data):
         self.runtime._receive(types.SimpleNamespace(data=data))
         await self.runtime._worker
+
+    async def test_ir_metadata_is_optional_and_does_not_affect_matching(self):
+        key = dict(proto="NEC", code="0x00FF:0x16E9")
+        self.storage.data["runtime"]["map"] = [mapping(**key, transceiver="Kitchen")]
+        metadata = dict(source="ir", transceiver="Hall", device_id="ha-id",
+                        device_ieee="abc", raw="9000,-4500,560", carrier_hz="38000")
+        for raw in (metadata["raw"], [9000, -4500, 560], (9000, -4500, 560)):
+            await self.dispatch({**key, **metadata, "raw": raw, "carrier_hz": 38000})
+            for field, value in metadata.items():
+                self.assertEqual(self.runtime.last_event[field], value)
+        await self.dispatch(key)
+        self.assertEqual(self.hass.services.async_call.await_count, 4)
+        for field in ("source", "transceiver", "device_id", "raw", "carrier_hz"):
+            self.assertNotIn(field, self.runtime.last_event)
+
+    async def test_replay_only_is_never_an_action_even_with_stale_active_flag(self):
+        entries = self.storage.data["runtime"]["map"]
+        entries.append(mapping(replay_only=True))
+        await self.dispatch({"proto": "1", "code": "42"})
+        self.hass.services.async_call.assert_not_awaited()
+        entries.append(mapping(entity="light.other"))
+        await self.dispatch({"proto": "1", "code": "42"})
+        self.assertEqual(self.hass.services.async_call.await_args.kwargs["target"], {"entity_id": "light.other"})
+
+    async def test_rf_diagnostics_are_not_ir_timings(self):
+        await self.dispatch(runtime_module.normalize_rf433({"protocol": 1, "code": 42}))
+        self.assertEqual(self.runtime.last_event["source"], "rf433")
+        self.assertNotIn("raw", self.runtime.last_event)
 
     async def test_builtin_adapter_switches_are_independent_and_apply_live(self):
         self.hass.bus = types.SimpleNamespace(async_fire=Mock())
@@ -502,16 +557,17 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import patch
 
         self.storage.store = types.SimpleNamespace(async_save=AsyncMock())
-        with patch.object(runtime_module, "CARD_LEASE_SECONDS", 0.08), patch.object(runtime_module, "AUTO_UNBLOCK_GRACE_SECONDS", 0.01):
+        # Leave enough margin for Windows timer resolution between lease expiries.
+        with patch.object(runtime_module, "CARD_LEASE_SECONDS", 0.30), patch.object(runtime_module, "AUTO_UNBLOCK_GRACE_SECONDS", 0.01):
             self.runtime.subscribe(lambda data: None, lease=True)
             live = self.runtime.subscribe(lambda data: None, lease=True)
             await self.runtime.set_learning(True)
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.20)
             self.assertTrue(live.renew())
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.20)
             self.assertEqual(len(self.runtime.listeners), 1)
             self.assertTrue(self.runtime.learning_mode)
-            await asyncio.sleep(0.06)
+            await asyncio.sleep(0.22)
             self.assertFalse(self.runtime.learning_mode)
 
     async def test_leaving_one_of_two_cards_or_auto_unblock_off_keeps_block(self):

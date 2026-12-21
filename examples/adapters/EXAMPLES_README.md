@@ -41,9 +41,11 @@ Test with real presses rather than **Run actions**, which has no incoming event 
 
 On the IR Transceiver dashboard, enable **Send events to Home Assistant** and click **Apply**. In Home Assistant, enable **Allow the device to perform Home Assistant actions** for the ESPHome device.
 
-Listen for `esphome.ir_received` and check that the event includes `source: ir`, `device_ieee`, `protocol`, and `code`. Install [esphome-ir-event-adapter.yaml](esphome-ir-event-adapter.yaml) once for all receivers. It ignores empty codes from undecoded signals.
+Listen for `esphome.ir_received` and check that the event includes `source: ir` and nonempty `protocol` and `code` fields. Install [esphome-ir-event-adapter.yaml](esphome-ir-event-adapter.yaml) once for all receivers. It ignores empty codes from undecoded signals.
 
-For example, receiver `aabbccddeeff` reporting NEC code `0x00FF:0x16E9` produces `proto=ir_nec` and `code=aabbccddeeff/0x00FF:0x16E9`. This lets you assign different actions to the same button in different rooms.
+**Upgrading from the earlier adapter** — Replace the existing automation and relearn or edit its IR mappings. For example, change `proto=ir_nec` and `code=aabbccddeeff/0x00FF:0x16E9` to `proto=NEC` and `code=0x00FF:0x16E9`. Current E2A matches only protocol and code, so the same button can trigger the same action through any receiver. Keep the earlier adapter if you need room-specific actions.
+
+The adapter forwards receiver details, raw timings and carrier frequency when available. Inspect them on `event2action_bus`. The updated learning card saves these details with the mapping. To add missing details to an existing mapping with the same protocol and code, enter learning mode, press the button using the original receiver and save. This does not enable IR transmission.
 
 ## Zigbee and Matter
 

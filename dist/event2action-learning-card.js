@@ -1502,18 +1502,18 @@ class E2AEditor extends s {
     }
   }
   async _onTestAction() {
-    var _a2, _b, _c, _d, _e;
-    if (this._testing || this.disabled)
+    var _a2, _b, _c, _d, _e, _f;
+    if (this._testing || this.disabled || ((_a2 = this.draft) == null ? void 0 : _a2.replay_only))
       return;
     this._clearTestMessage();
     try {
-      const field = (_a2 = this.shadowRoot) == null ? void 0 : _a2.querySelector("#service-data-input");
+      const field = (_b = this.shadowRoot) == null ? void 0 : _b.querySelector("#service-data-input");
       const raw = field == null ? void 0 : field.value;
-      const serviceData = raw === void 0 ? (_c = (_b = this._working) == null ? void 0 : _b.service_data) != null ? _c : {} : !raw.trim() || raw.trim() === '""' ? {} : JSON.parse(raw);
+      const serviceData = raw === void 0 ? (_d = (_c = this._working) == null ? void 0 : _c.service_data) != null ? _d : {} : !raw.trim() || raw.trim() === '""' ? {} : JSON.parse(raw);
       if (!serviceData || typeof serviceData !== "object" || Array.isArray(serviceData)) {
         throw new Error("Service data must be a JSON object.");
       }
-      if (!((_d = this._working) == null ? void 0 : _d.entity) || !((_e = this._working) == null ? void 0 : _e.service)) {
+      if (!((_e = this._working) == null ? void 0 : _e.entity) || !((_f = this._working) == null ? void 0 : _f.service)) {
         throw new Error("Entity and Service are required to test an action.");
       }
       this._testing = true;
@@ -1605,7 +1605,7 @@ class E2AEditor extends s {
     }
     const entityDomainList = Array.isArray(this.entityDomainList) && this.entityDomainList.length ? this.entityDomainList : ENTITY_DOMAIN_LIST;
     return x`
-        ${this._entityCacheError ? x`
+        ${this._entityCacheError && !this.draft.replay_only ? x`
           <div class="row">
             <ha-alert alert-type="warning">
               ${this._entityCacheError}
@@ -1613,6 +1613,9 @@ class E2AEditor extends s {
           </div>
         ` : ""}
         <div class="row">
+          ${this.draft.replay_only ? x`
+            <p>Save this IR command without running an action when received. IR transmission is not available yet.</p>
+          ` : x`
           <div class="row-4">
             <ha-selector
               .hass=${this.hass}
@@ -1791,6 +1794,7 @@ class E2AEditor extends s {
               </div>
             ` : x`<div></div>`}
           </div>
+          `}
         <div>Optional data:</div>
         <div class="row row-4">
           <ha-selector
@@ -1858,10 +1862,12 @@ class E2AEditor extends s {
 
         <div class="row-4">
           <div class="test-feedback" role="status" aria-live="polite">
-            ${this._testMessage ? x`<button type="button" @click=${this._toggleTestMessage} aria-pressed=${!!this._testMessagePinned} title=${this._testMessagePinned ? "Click to dismiss" : "Click to keep this message"}>${this._testMessage}</button>` : null}
+            ${!this.draft.replay_only && this._testMessage ? x`<button type="button" @click=${this._toggleTestMessage} aria-pressed=${!!this._testMessagePinned} title=${this._testMessagePinned ? "Click to dismiss" : "Click to keep this message"}>${this._testMessage}</button>` : null}
           </div>
           <div class="buttons">
-            <ha-button title=${"Test action runs the current action without saving,\neven when events are blocked or the mapping is disabled."} @click=${this._onTestAction} ?disabled=${this.disabled || this._testing || !((_o = this._working) == null ? void 0 : _o.entity) || !((_p = this._working) == null ? void 0 : _p.service)}>${this._testing ? "Testing\uFFFD" : "Test action"}</ha-button>
+            ${!this.draft.replay_only ? x`
+            <ha-button title=${"Test action runs the current action without saving,\neven when events are blocked or the mapping is disabled."} @click=${this._onTestAction} ?disabled=${this.disabled || this._testing || !((_o = this._working) == null ? void 0 : _o.entity) || !((_p = this._working) == null ? void 0 : _p.service)}>${this._testing ? "Testing..." : "Test action"}</ha-button>
+            ` : null}
             <ha-button raised @click=${this._onSave} ?disabled=${!this._isDirty() && !this.externalDirty}>Save</ha-button>
             <ha-button @click=${this._onCancel}>Cancel</ha-button>
             <ha-button class="danger" @click=${this._onDelete} ?disabled=${!this.existing}>Delete</ha-button>
@@ -3420,6 +3426,8 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
       ["name", "Name"],
       ["proto", "Protocol"],
       ["code", "Code"],
+      ["source", "Source"],
+      ["transceiver", "Transceiver"],
       ["remote", "Remote"],
       ["type", "Type"],
       ["command", "Command"],
@@ -3434,9 +3442,8 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
     const query = this._searchQuery.trim().toLocaleLowerCase();
     const fields = this._searchFields.length ? this._searchFields : this._searchFieldOptions().map((option) => option.value);
     return map.filter((entry) => {
-      if (this._searchStatus === "active" && entry.active !== true)
-        return false;
-      if (this._searchStatus === "inactive" && entry.active === true)
+      const status = entry.replay_only ? "replay" : entry.active === true ? "active" : "inactive";
+      if (this._searchStatus !== "all" && this._searchStatus !== status)
         return false;
       if (!query)
         return true;
@@ -3518,6 +3525,7 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
               <option value="all">All</option>
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
+              <option value="replay">Replay only</option>
             </select>
           </label>
           <div class="search-clear">
@@ -3537,15 +3545,75 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
             <button type="button" class="search-result" @click=${() => this._openSearchResult(entry)}
               aria-label=${`Edit ${entry.name || `${entry.proto} / ${entry.code}`}`}>
               <span><strong title=${`${entry.proto} / ${entry.code}`}>${entry.proto} / ${entry.code}</strong><small title=${entry.name || ""}>${entry.name || ""}</small></span>
-              <span><strong title=${entry.entity || ""}>${entry.entity || ""}</strong><small title=${this._searchActionText(entry)}>${this._searchActionText(entry)}</small></span>
+              ${entry.replay_only ? x`<span>${entry.transceiver}</span>` : x`
+                <span><strong title=${entry.entity || ""}>${entry.entity || ""}</strong><small title=${this._searchActionText(entry)}>${this._searchActionText(entry)}</small></span>
+              `}
               <span><strong title=${entry.remote || ""}>${entry.remote || ""}</strong><small title=${entry.type || ""}>${entry.type || ""}</small></span>
-              <span><strong title=${`${entry.command || entry.button || ""} / ${(_a2 = entry.channel) != null ? _a2 : ""}`}>${entry.command || entry.button || ""} / ${(_b = entry.channel) != null ? _b : ""}</strong><small>${entry.active === true ? "Active" : "Inactive"}</small></span>
+              <span><strong title=${`${entry.command || entry.button || ""} / ${(_a2 = entry.channel) != null ? _a2 : ""}`}>${entry.command || entry.button || ""} / ${(_b = entry.channel) != null ? _b : ""}</strong><small>${entry.replay_only ? "Replay only" : entry.active === true ? "Active" : "Inactive"}</small></span>
             </button>
           `;
     })}
         </div>
         ${!results.length ? x`<p>${map.length ? "No matching mappings." : "No saved mappings yet."}</p>` : null}
       </details>
+    `;
+  }
+  async _copyTimings(event) {
+    const field = event.currentTarget.parentElement.querySelector("textarea");
+    const raw = field.value;
+    try {
+      await navigator.clipboard.writeText(raw);
+      this._copyStatus = { raw, message: "Copied" };
+    } catch {
+      if (field.value !== raw)
+        return;
+      field.focus();
+      field.select();
+      this._copyStatus = { raw, message: "Timings selected. Copy manually." };
+    }
+  }
+  _renderCapture(data, name) {
+    var _a2;
+    if (!data)
+      return x`<p>No event received yet.</p>`;
+    const source = ["ir", "rf433", "zha"].includes(data.source) ? data.source.toUpperCase() : data.source;
+    const rows = (fields) => fields.filter(([, value]) => this._hasValue(value)).map(([label, value]) => x`<dt>${label}</dt><dd>${value}</dd>`);
+    const hz = Number(data.carrier_hz);
+    const raw = data.source === "ir" && typeof data.raw === "string" ? data.raw.trim() : "";
+    const count = raw ? raw.split(",").filter((value) => value.trim()).length : 0;
+    const technical = rows([
+      ["Device IEEE", String(data.device_ieee) === "0" ? null : data.device_ieee],
+      ["HA device ID", data.device_id],
+      ["Carrier frequency", Number.isFinite(hz) && hz > 0 ? `${hz / 1e3} kHz` : null],
+      ["Raw timings", count ? `${count} ${count === 1 ? "pulse" : "pulses"}` : null]
+    ]);
+    return x`
+      <dl class="capture-fields">
+        ${rows([
+      ["Mapping name", name],
+      ["Source", source],
+      ["Transceiver", data.transceiver],
+      ["Protocol", data.proto],
+      ["Code", data.code],
+      ["Command", data.command]
+    ])}
+      </dl>
+      ${technical.length ? x`
+        <details class="capture-details" @toggle=${() => {
+      this._copyStatus = null;
+    }}>
+          <summary>Technical details</summary>
+          <dl class="capture-fields">${technical}</dl>
+          ${count ? x`
+            <details>
+              <summary>Raw timings (µs)</summary>
+              <textarea readonly rows="4" aria-label="Raw timings in microseconds" .value=${raw}></textarea>
+              <button type="button" @click=${this._copyTimings}>Copy timings</button>
+              <span role="status">${((_a2 = this._copyStatus) == null ? void 0 : _a2.raw) === raw ? this._copyStatus.message : ""}</span>
+            </details>
+          ` : null}
+        </details>
+      ` : null}
     `;
   }
   _searchActionText(entry) {
@@ -3576,11 +3644,45 @@ const _E2ALearningCard = class extends BusyOverlayMixin(s) {
       command: command || ""
     };
     let originalEntry = structuredClone(existing != null ? existing : baseEntry);
-    originalEntry.device_ieee = (fromSearch ? originalEntry.device_ieee : this._lastDeviceIeee) || originalEntry.device_ieee || "";
+    const capture = fromSearch ? null : this._lastEvent;
+    const isIR = (capture == null ? void 0 : capture.source) === "ir" || (existing == null ? void 0 : existing.source) === "ir";
+    if (!isIR && !fromSearch) {
+      originalEntry.device_ieee = this._lastDeviceIeee || originalEntry.device_ieee || "";
+    }
     originalEntry.command = command || originalEntry.command || originalEntry.button || "";
     delete originalEntry.button;
     this._original = originalEntry;
     this._draft = structuredClone(this._original);
+    if (capture)
+      this._addCaptureMetadata(capture);
+  }
+  _addCaptureMetadata(capture) {
+    const draft = this._draft;
+    if (draft.source && draft.source !== capture.source)
+      return;
+    const fields = ["source", "transceiver", "device_id"];
+    if (capture.source === "ir") {
+      const identity = ["device_ieee", "device_id", "transceiver"];
+      const known = (key) => draft[key] && draft[key] !== "0";
+      if (identity.some((key) => known(key) && draft[key] !== capture[key]))
+        return;
+      fields.push("device_ieee", "raw", "carrier_hz");
+    }
+    for (const key of fields) {
+      if (capture[key] && (!draft[key] || key === "device_ieee" && draft[key] === "0")) {
+        draft[key] = capture[key];
+      }
+    }
+  }
+  _setReplayOnly(checked) {
+    const draft = { ...this._draft };
+    if (checked)
+      draft.replay_only = true;
+    else if (this._original.replay_only === false)
+      draft.replay_only = false;
+    else
+      delete draft.replay_only;
+    this._draft = draft;
   }
   _onDraftChanged(e2) {
     const { field, value } = e2.detail;
@@ -3712,12 +3814,12 @@ This replaces the current map. Legacy session and step backups are not imported.
     else
       delete normalizedDraft.name;
     this._draft = normalizedDraft;
-    if (!this._draft.entity || !this._draft.service) {
+    if (!this._draft.replay_only && (!this._draft.entity || !this._draft.service)) {
       await confirm("Entity and Service fields are required for an active mapping. Disable the mapping to save an incomplete record.", { yes: "Ok", no: "" });
       if (this._draft.active)
         return;
     }
-    this._saveMap(false);
+    await this._saveMap(false);
   }
   async _onEditorDelete() {
     logger.info("E2ALearningCard: Deleting mapping for", this._lockedPcc);
@@ -3745,7 +3847,8 @@ This replaces the current map. Legacy session and step backups are not imported.
     }
     this._setBusy(true, doDelete ? "Deleting mapping\u2026" : "Saving mapping\u2026");
     const map = ((_b = (_a2 = this._records[this._getRuntimeMappingEntity()]) == null ? void 0 : _a2.attributes) == null ? void 0 : _b.map) || [];
-    const newMap = doDelete ? this._delete_from_map(map, this._lockedPcc) : this._build_new_map(map, [this._draft]);
+    const entry = this._draft.replay_only ? { ...this._draft, active: false } : this._draft;
+    const newMap = doDelete ? this._delete_from_map(map, this._lockedPcc) : this._build_new_map(map, [entry]);
     logger.debug("E2ALearningCard: built new map with", newMap.length, "entries", newMap);
     try {
       await this._save_map(
@@ -3869,7 +3972,7 @@ This replaces the current map. Legacy session and step backups are not imported.
     `;
   }
   render() {
-    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j;
     if (!this.hass) {
       return x`
         <ha-card class=${this._wideLayout ? "wide-layout" : ""}>
@@ -3901,7 +4004,7 @@ This replaces the current map. Legacy session and step backups are not imported.
         ${this._renderDashboardLinks()}
 
         <!-- Learning toggle -->
-        <div class="row row-4 toolbar">
+        <div class="row row-4 toolbar" ?data-editing=${isEditing}>
           <div class="control-group">
             ${this._renderSwitch(
       this._learningMode,
@@ -3964,27 +4067,34 @@ This replaces the current map. Legacy session and step backups are not imported.
         <!-- ================= EDIT MODE ================= -->
         ${isEditing ? x`
           <div class="mapping-heading">
-            <div class="mapping-details">
-              <b>Editing mapping for:</b>
-              <p class="mapping-identity">
-                Proto ${this._lockedPcc.proto},
-                Code ${this._lockedPcc.code}
-              </p>
-            </div>
-            <label class="mapping-enabled">
-              ${this._renderSwitch(
-      (_c = (_b = this._draft) == null ? void 0 : _b.active) != null ? _c : true,
+            <b>Editing mapping</b>
+            <div class="mapping-modes">
+              ${!((_b = this._draft) == null ? void 0 : _b.replay_only) ? x`
+                <label class="mapping-enabled">
+                  ${this._renderSwitch(
+      (_d = (_c = this._draft) == null ? void 0 : _c.active) != null ? _d : true,
       false,
       (e2) => this.renderRoot.querySelector("e2a-editor").setActive(e2.target.checked)
     )}
-              <span>Enabled</span>
-            </label>
+                  <span>Enabled</span>
+                </label>` : null}
+              ${((_e = this._draft) == null ? void 0 : _e.source) === "ir" ? x`
+                <label class="mapping-enabled">
+                  <input type="checkbox" .checked=${!!this._draft.replay_only}
+                    @change=${(e2) => this._setReplayOnly(e2.target.checked)} />
+                  Replay only
+                </label>` : null}
+            </div>
+          </div>
+
+          <div class="editing-capture">
+            ${this._renderCapture(this._draft)}
           </div>
 
           <div class="row-4">
             <ha-input
               label="Friendly name (Optional)"
-              .value=${(_e = (_d = this._draft) == null ? void 0 : _d.name) != null ? _e : ""}
+              .value=${(_g = (_f = this._draft) == null ? void 0 : _f.name) != null ? _g : ""}
               @input=${this._onMappingNameChanged}>
             </ha-input>
           </div>
@@ -3997,7 +4107,7 @@ This replaces the current map. Legacy session and step backups are not imported.
             .customCommonServiceDataKeys=${this._customCommonServiceDataKeys}
             .prefillServiceData=${this._prefillServiceData}
             .existing=${!!match}
-            .externalDirty=${((_g = (_f = this._draft) == null ? void 0 : _f.name) != null ? _g : "") !== ((_i = (_h = this._original) == null ? void 0 : _h.name) != null ? _i : "")}
+            .externalDirty=${this._isDirty()}
             .disabled=${false}
             @draft-changed=${this._onDraftChanged}
             @save=${this._onEditorSave}
@@ -4018,25 +4128,20 @@ This replaces the current map. Legacy session and step backups are not imported.
         <!-- ================= VIEW MODE ================= -->
         ${!isEditing ? x`
           <b>Last event</b>
-          <ul class="no_vert_margin" >
-            ${(nonEditMatch == null ? void 0 : nonEditMatch.name) ? x`<li>Mapping name: ${nonEditMatch.name}</li>` : null}
-            <li>Proto: ${displayProto}</li>
-            <li>Code: ${displayCode}</li>
-            ${this._lastPressed ? x`<li>Command: ${this._lastPressed}</li>` : null}
-          </ul>
+          ${this._renderCapture(this._lastEvent, nonEditMatch == null ? void 0 : nonEditMatch.name)}
 
-          ${nonEditMatch ? x`
+          ${(nonEditMatch == null ? void 0 : nonEditMatch.replay_only) ? x`<p><b>Replay only</b> · No action on reception</p>` : nonEditMatch ? x`
                 <b>Action data for last event</b>
                 <ul class="no_vert_margin">
                   <li>Entity: ${nonEditMatch.entity}</li>
                   <li>Service: ${nonEditMatch.service}</li>
                   <li class="item ${this._hasValue(nonEditMatch.service_data) ? "" : "hidden"}">Service Data:
-                    <pre>${JSON.stringify((_j = nonEditMatch.service_data) != null ? _j : {}, null, 2)}</pre>
+                    <pre>${JSON.stringify((_h = nonEditMatch.service_data) != null ? _h : {}, null, 2)}</pre>
                   </li>
                   <li>Active: ${nonEditMatch.active ? "yes" : "no"}</li>
                   <li>Remote: ${nonEditMatch.remote}</li>
                   <li>Type: ${nonEditMatch.type}</li>
-                  <li>Command: ${(_l = (_k = nonEditMatch.command) != null ? _k : nonEditMatch.button) != null ? _l : ""}</li>
+                  <li>Command: ${(_j = (_i = nonEditMatch.command) != null ? _i : nonEditMatch.button) != null ? _j : ""}</li>
                   <li>Channel: ${nonEditMatch.channel}</li>
                 </ul>
               ` : String(displayProto != null ? displayProto : "").trim() && String(displayCode != null ? displayCode : "").trim() ? x`
@@ -4060,6 +4165,7 @@ __publicField(E2ALearningCard, "properties", {
   _searchQuery: { state: true },
   _searchFields: { state: true },
   _searchStatus: { state: true },
+  _copyStatus: { state: true },
   _lockedPcc: { state: true },
   _learningMode: { state: true },
   _draft: { state: true },
@@ -4213,6 +4319,7 @@ __publicField(E2ALearningCard, "styles", [
       .search-controls { grid-template-columns: minmax(0, 1fr); }
       .search-clear { padding-top: 0; }
     }
+    .toolbar[data-editing] { margin-bottom: 4px; }
     .mapping-heading {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -4220,12 +4327,13 @@ __publicField(E2ALearningCard, "styles", [
       justify-items: start;
       text-align: left;
       gap: var(--e2a-gap, 12px);
-      margin-top: 16px;
-      margin-bottom: 16px;
+      margin: 0;
     }
-    .mapping-details {
-      align-self: start;
-      min-width: 0;
+    .mapping-modes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      align-items: center;
     }
     .mapping-enabled {
       display: inline-flex;
@@ -4242,9 +4350,57 @@ __publicField(E2ALearningCard, "styles", [
       margin: 0;
       align-self: center;
     }
-    .mapping-identity {
-      margin: 4px 0 0;
+    .capture-fields {
+      display: grid;
+      grid-template-columns: minmax(0, min(42%, 10rem)) minmax(0, 1fr);
+      gap: 5px 12px;
+      margin: 10px 0;
       overflow-wrap: anywhere;
+    }
+    .capture-fields dt { color: var(--secondary-text-color); }
+    .capture-fields dd { margin: 0; }
+    .capture-details { margin-bottom: 12px; }
+    .capture-details summary { padding: 8px 0; cursor: pointer; font-weight: 500; }
+    .editing-capture { container-type: inline-size; }
+    .editing-capture > .capture-fields {
+      margin: 4px 0 6px;
+      row-gap: 3px;
+    }
+    .editing-capture .capture-details { margin-bottom: 4px; }
+    .editing-capture .capture-details > summary { padding: 5px 0; }
+    @container (min-width: 34rem) {
+      .editing-capture > .capture-fields {
+        grid-template-columns: repeat(2, 7em minmax(0, 1fr));
+      }
+    }
+    @container (min-width: 54rem) {
+      .editing-capture > .capture-fields {
+        grid-template-columns: none;
+        grid-template-rows: auto auto;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+      }
+    }
+    .capture-details textarea {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      resize: vertical;
+      padding: 8px;
+      background: var(--secondary-background-color);
+      color: var(--primary-text-color);
+      border: 1px solid var(--divider-color);
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+    .capture-details button {
+      font: inherit;
+      cursor: pointer;
+      color: var(--primary-color);
+      background: transparent;
+      border: 0;
+      padding: 10px 0;
+      margin-inline-end: 8px;
     }
     .toolbar {
       align-items: center;

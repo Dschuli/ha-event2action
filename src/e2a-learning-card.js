@@ -27,6 +27,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
     _searchQuery: { state: true },
     _searchFields: { state: true },
     _searchStatus: { state: true },
+    _copyStatus: { state: true },
     _lockedPcc: { state: true },
     _learningMode: { state: true },
     _draft: { state: true },
@@ -553,6 +554,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
   _searchFieldOptions() {
     return [
       ["name", "Name"], ["proto", "Protocol"], ["code", "Code"],
+      ["source", "Source"], ["transceiver", "Transceiver"],
       ["remote", "Remote"], ["type", "Type"], ["command", "Command"],
       ["channel", "Channel"], ["entity", "Entity"], ["service", "Service"],
       ["device_ieee", "Device IEEE"], ["service_data", "Service data"],
@@ -563,8 +565,8 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
     const query = this._searchQuery.trim().toLocaleLowerCase();
     const fields = this._searchFields.length ? this._searchFields : this._searchFieldOptions().map(option => option.value);
     return map.filter(entry => {
-      if (this._searchStatus === "active" && entry.active !== true) return false;
-      if (this._searchStatus === "inactive" && entry.active === true) return false;
+      const status = entry.replay_only ? "replay" : entry.active === true ? "active" : "inactive";
+      if (this._searchStatus !== "all" && this._searchStatus !== status) return false;
       if (!query) return true;
       return fields.some(field => {
       const value = field === "command" ? (entry.command || entry.button || "") : entry[field];
@@ -638,6 +640,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
               <option value="all">All</option>
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
+              <option value="replay">Replay only</option>
             </select>
           </label>
           <div class="search-clear">
@@ -651,14 +654,71 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
             <button type="button" class="search-result" @click=${() => this._openSearchResult(entry)}
               aria-label=${`Edit ${entry.name || `${entry.proto} / ${entry.code}`}`}>
               <span><strong title=${`${entry.proto} / ${entry.code}`}>${entry.proto} / ${entry.code}</strong><small title=${entry.name || ""}>${entry.name || ""}</small></span>
-              <span><strong title=${entry.entity || ""}>${entry.entity || ""}</strong><small title=${this._searchActionText(entry)}>${this._searchActionText(entry)}</small></span>
+              ${entry.replay_only ? html`<span>${entry.transceiver}</span>` : html`
+                <span><strong title=${entry.entity || ""}>${entry.entity || ""}</strong><small title=${this._searchActionText(entry)}>${this._searchActionText(entry)}</small></span>
+              `}
               <span><strong title=${entry.remote || ""}>${entry.remote || ""}</strong><small title=${entry.type || ""}>${entry.type || ""}</small></span>
-              <span><strong title=${`${entry.command || entry.button || ""} / ${entry.channel ?? ""}`}>${entry.command || entry.button || ""} / ${entry.channel ?? ""}</strong><small>${entry.active === true ? "Active" : "Inactive"}</small></span>
+              <span><strong title=${`${entry.command || entry.button || ""} / ${entry.channel ?? ""}`}>${entry.command || entry.button || ""} / ${entry.channel ?? ""}</strong><small>${entry.replay_only ? "Replay only" : entry.active === true ? "Active" : "Inactive"}</small></span>
             </button>
           `)}
         </div>
         ${!results.length ? html`<p>${map.length ? "No matching mappings." : "No saved mappings yet."}</p>` : null}
       </details>
+    `;
+  }
+
+  async _copyTimings(event) {
+    const field = event.currentTarget.parentElement.querySelector("textarea");
+    const raw = field.value;
+    try {
+      await navigator.clipboard.writeText(raw);
+      this._copyStatus = { raw, message: "Copied" };
+    } catch {
+      // Local HTTP dashboards may not have clipboard access.
+      if (field.value !== raw) return;
+      field.focus();
+      field.select();
+      this._copyStatus = { raw, message: "Timings selected. Copy manually." };
+    }
+  }
+
+  _renderCapture(data, name) {
+    if (!data) return html`<p>No event received yet.</p>`;
+    const source = ["ir", "rf433", "zha"].includes(data.source)
+      ? data.source.toUpperCase() : data.source;
+    const rows = fields => fields
+      .filter(([, value]) => this._hasValue(value))
+      .map(([label, value]) => html`<dt>${label}</dt><dd>${value}</dd>`);
+    const hz = Number(data.carrier_hz);
+    const raw = data.source === "ir" && typeof data.raw === "string" ? data.raw.trim() : "";
+    const count = raw ? raw.split(",").filter(value => value.trim()).length : 0;
+    const technical = rows([
+      ["Device IEEE", String(data.device_ieee) === "0" ? null : data.device_ieee],
+      ["HA device ID", data.device_id],
+      ["Carrier frequency", Number.isFinite(hz) && hz > 0 ? `${hz / 1000} kHz` : null],
+      ["Raw timings", count ? `${count} ${count === 1 ? "pulse" : "pulses"}` : null],
+    ]);
+    return html`
+      <dl class="capture-fields">
+        ${rows([
+          ["Mapping name", name], ["Source", source], ["Transceiver", data.transceiver],
+          ["Protocol", data.proto], ["Code", data.code], ["Command", data.command],
+        ])}
+      </dl>
+      ${technical.length ? html`
+        <details class="capture-details" @toggle=${() => { this._copyStatus = null; }}>
+          <summary>Technical details</summary>
+          <dl class="capture-fields">${technical}</dl>
+          ${count ? html`
+            <details>
+              <summary>Raw timings (µs)</summary>
+              <textarea readonly rows="4" aria-label="Raw timings in microseconds" .value=${raw}></textarea>
+              <button type="button" @click=${this._copyTimings}>Copy timings</button>
+              <span role="status">${this._copyStatus?.raw === raw ? this._copyStatus.message : ""}</span>
+            </details>
+          ` : null}
+        </details>
+      ` : null}
     `;
   }
 
@@ -696,12 +756,44 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
 
     // Migrate the legacy button field while editing, but only save command.
     let originalEntry = structuredClone(existing ?? baseEntry);
-    originalEntry.device_ieee = (fromSearch ? originalEntry.device_ieee : this._lastDeviceIeee) || originalEntry.device_ieee || "";
+    const capture = fromSearch ? null : this._lastEvent;
+    const isIR = capture?.source === "ir" || existing?.source === "ir";
+    if (!isIR && !fromSearch) {
+      originalEntry.device_ieee = this._lastDeviceIeee || originalEntry.device_ieee || "";
+    }
     originalEntry.command = command || originalEntry.command || originalEntry.button || "";
     delete originalEntry.button;
 
     this._original = originalEntry;
     this._draft = structuredClone(this._original);
+    if (capture) this._addCaptureMetadata(capture);
+  }
+
+  _addCaptureMetadata(capture) {
+    // A different receiver can report the same match key. Never redirect a
+    // saved IR capture or attach another room's timings to it.
+    const draft = this._draft;
+    if (draft.source && draft.source !== capture.source) return;
+    const fields = ["source", "transceiver", "device_id"];
+    if (capture.source === "ir") {
+      const identity = ["device_ieee", "device_id", "transceiver"];
+      const known = key => draft[key] && draft[key] !== "0";
+      if (identity.some(key => known(key) && draft[key] !== capture[key])) return;
+      fields.push("device_ieee", "raw", "carrier_hz");
+    }
+    for (const key of fields) {
+      if (capture[key] && (!draft[key] || (key === "device_ieee" && draft[key] === "0"))) {
+        draft[key] = capture[key];
+      }
+    }
+  }
+
+  _setReplayOnly(checked) {
+    const draft = { ...this._draft };
+    if (checked) draft.replay_only = true;
+    else if (this._original.replay_only === false) draft.replay_only = false;
+    else delete draft.replay_only;
+    this._draft = draft;
   }
 
   _onDraftChanged(e) {
@@ -849,11 +941,11 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
     else delete normalizedDraft.name;
     this._draft = normalizedDraft;
 
-    if (!this._draft.entity || !this._draft.service) {
+    if (!this._draft.replay_only && (!this._draft.entity || !this._draft.service)) {
       await confirm("Entity and Service fields are required for an active mapping. Disable the mapping to save an incomplete record.", { yes: "Ok", no: "" });
       if (this._draft.active) return;
     }
-    this._saveMap(false);
+    await this._saveMap(false);
   }
 
   async _onEditorDelete() {
@@ -881,7 +973,9 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
     // map after any asynchronous overwrite prompt, preserving unrelated edits.
     this._setBusy(true, doDelete ? "Deleting mapping…" : "Saving mapping…");
     const map = this._records[this._getRuntimeMappingEntity()]?.attributes?.map || [];
-    const newMap = doDelete ? this._delete_from_map(map, this._lockedPcc) : this._build_new_map(map, [this._draft]);
+    // Keep the action configuration for switching back, but never arm a replay entry.
+    const entry = this._draft.replay_only ? { ...this._draft, active: false } : this._draft;
+    const newMap = doDelete ? this._delete_from_map(map, this._lockedPcc) : this._build_new_map(map, [entry]);
     logger.debug("E2ALearningCard: built new map with", newMap.length, "entries", newMap);
 
     try {
@@ -1060,7 +1154,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
         ${this._renderDashboardLinks()}
 
         <!-- Learning toggle -->
-        <div class="row row-4 toolbar">
+        <div class="row row-4 toolbar" ?data-editing=${isEditing}>
           <div class="control-group">
             ${this._renderSwitch(
       this._learningMode,
@@ -1123,21 +1217,28 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
         <!-- ================= EDIT MODE ================= -->
         ${isEditing ? html`
           <div class="mapping-heading">
-            <div class="mapping-details">
-              <b>Editing mapping for:</b>
-              <p class="mapping-identity">
-                Proto ${this._lockedPcc.proto},
-                Code ${this._lockedPcc.code}
-              </p>
+            <b>Editing mapping</b>
+            <div class="mapping-modes">
+              ${!this._draft?.replay_only ? html`
+                <label class="mapping-enabled">
+                  ${this._renderSwitch(
+                    this._draft?.active ?? true,
+                    false,
+                    e => this.renderRoot.querySelector("e2a-editor").setActive(e.target.checked)
+                  )}
+                  <span>Enabled</span>
+                </label>` : null}
+              ${this._draft?.source === "ir" ? html`
+                <label class="mapping-enabled">
+                  <input type="checkbox" .checked=${!!this._draft.replay_only}
+                    @change=${e => this._setReplayOnly(e.target.checked)} />
+                  Replay only
+                </label>` : null}
             </div>
-            <label class="mapping-enabled">
-              ${this._renderSwitch(
-                this._draft?.active ?? true,
-                false,
-                e => this.renderRoot.querySelector("e2a-editor").setActive(e.target.checked)
-              )}
-              <span>Enabled</span>
-            </label>
+          </div>
+
+          <div class="editing-capture">
+            ${this._renderCapture(this._draft)}
           </div>
 
           <div class="row-4">
@@ -1156,7 +1257,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
             .customCommonServiceDataKeys=${this._customCommonServiceDataKeys}
             .prefillServiceData=${this._prefillServiceData}
             .existing=${!!match}
-            .externalDirty=${(this._draft?.name ?? "") !== (this._original?.name ?? "")}
+            .externalDirty=${this._isDirty()}
             .disabled=${false}
             @draft-changed=${this._onDraftChanged}
             @save=${this._onEditorSave}
@@ -1177,14 +1278,9 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
         <!-- ================= VIEW MODE ================= -->
         ${!isEditing ? html`
           <b>Last event</b>
-          <ul class="no_vert_margin" >
-            ${nonEditMatch?.name ? html`<li>Mapping name: ${nonEditMatch.name}</li>` : null}
-            <li>Proto: ${displayProto}</li>
-            <li>Code: ${displayCode}</li>
-            ${this._lastPressed ? html`<li>Command: ${this._lastPressed}</li>` : null}
-          </ul>
+          ${this._renderCapture(this._lastEvent, nonEditMatch?.name)}
 
-          ${nonEditMatch
+          ${nonEditMatch?.replay_only ? html`<p><b>Replay only</b> · No action on reception</p>` : nonEditMatch
           ? html`
                 <b>Action data for last event</b>
                 <ul class="no_vert_margin">
@@ -1363,6 +1459,7 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
       .search-controls { grid-template-columns: minmax(0, 1fr); }
       .search-clear { padding-top: 0; }
     }
+    .toolbar[data-editing] { margin-bottom: 4px; }
     .mapping-heading {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1370,12 +1467,13 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
       justify-items: start;
       text-align: left;
       gap: var(--e2a-gap, 12px);
-      margin-top: 16px;
-      margin-bottom: 16px;
+      margin: 0;
     }
-    .mapping-details {
-      align-self: start;
-      min-width: 0;
+    .mapping-modes {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      align-items: center;
     }
     .mapping-enabled {
       display: inline-flex;
@@ -1392,9 +1490,57 @@ class E2ALearningCard extends BusyOverlayMixin(LitElement) {
       margin: 0;
       align-self: center;
     }
-    .mapping-identity {
-      margin: 4px 0 0;
+    .capture-fields {
+      display: grid;
+      grid-template-columns: minmax(0, min(42%, 10rem)) minmax(0, 1fr);
+      gap: 5px 12px;
+      margin: 10px 0;
       overflow-wrap: anywhere;
+    }
+    .capture-fields dt { color: var(--secondary-text-color); }
+    .capture-fields dd { margin: 0; }
+    .capture-details { margin-bottom: 12px; }
+    .capture-details summary { padding: 8px 0; cursor: pointer; font-weight: 500; }
+    .editing-capture { container-type: inline-size; }
+    .editing-capture > .capture-fields {
+      margin: 4px 0 6px;
+      row-gap: 3px;
+    }
+    .editing-capture .capture-details { margin-bottom: 4px; }
+    .editing-capture .capture-details > summary { padding: 5px 0; }
+    @container (min-width: 34rem) {
+      .editing-capture > .capture-fields {
+        grid-template-columns: repeat(2, 7em minmax(0, 1fr));
+      }
+    }
+    @container (min-width: 54rem) {
+      .editing-capture > .capture-fields {
+        grid-template-columns: none;
+        grid-template-rows: auto auto;
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+      }
+    }
+    .capture-details textarea {
+      display: block;
+      box-sizing: border-box;
+      width: 100%;
+      resize: vertical;
+      padding: 8px;
+      background: var(--secondary-background-color);
+      color: var(--primary-text-color);
+      border: 1px solid var(--divider-color);
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+    .capture-details button {
+      font: inherit;
+      cursor: pointer;
+      color: var(--primary-color);
+      background: transparent;
+      border: 0;
+      padding: 10px 0;
+      margin-inline-end: 8px;
     }
     .toolbar {
       align-items: center;

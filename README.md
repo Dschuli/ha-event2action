@@ -29,7 +29,10 @@ A familiar remote can switch a modern plug, set a lighting scene, or run a scrip
 - Reuse RF433 and IR remotes, or connect Zigbee, Bluetooth, Wi-Fi, and Matter buttons through their Home Assistant integrations.
 - Map presses, double presses, and holds to lights, plugs, scenes, scripts, and automations.
 - Give mappings friendly names and configure service data in the visual editor.
-- Use **Find & edit mappings** to search and open saved mappings without pressing a remote button.
+- Use **Find & edit mappings** to search saved mappings by source, transceiver or other fields without pressing a remote button.
+- Open **Technical details** to inspect receiver IDs and, for IR captures, the carrier frequency and raw timings. Expand **Raw timings** to copy the sequence in microseconds.
+- Select **Replay only** to save an IR command without an entity or service. The capture needs a transceiver label, raw timings and a carrier frequency. Find saved commands under **Find & edit mappings → Status → Replay only**. Incoming presses never run these entries. IR transmission is still pending.
+- Switching an existing action to **Replay only** keeps its action settings. To resume running the action, clear **Replay only**, turn on **Enabled** and save.
 - Use **Test action** to try the current selections before saving.
 - Block actions while learning, undo changes, and export or import maps as JSON.
 - Use the sidebar interface or add Learning Cards to dashboards. Learning and event blocking are shared across views.

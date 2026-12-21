@@ -15,6 +15,28 @@ AUTO_UNBLOCK_GRACE_SECONDS = 3
 CARD_LEASE_SECONDS = 20
 
 
+def capture_metadata(data):
+    """Keep optional capture details separate from the protocol/code match key."""
+    metadata = {}
+    for key in ("source", "transceiver", "device_id"):
+        value = data.get(key)
+        if isinstance(value, str) and value.strip():
+            metadata[key] = value
+
+    # RF433 and ZHA use raw for their entire diagnostic event, not IR timings.
+    if metadata.get("source") == "ir":
+        raw = data.get("raw")
+        # A rendered HA template can turn comma-separated timings into a sequence.
+        if isinstance(raw, (list, tuple)) and all(type(t) is int for t in raw):
+            raw = ",".join(map(str, raw))
+        if isinstance(raw, str) and raw.strip():
+            metadata["raw"] = raw
+        carrier = data.get("carrier_hz")
+        if type(carrier) in (str, int) and str(carrier).strip():
+            metadata["carrier_hz"] = str(carrier)
+    return metadata
+
+
 def normalize_rf433(data, event_type=DEFAULT_RF433_EVENT):
     return {
         "source": "rf433", "origin_event_type": event_type,
@@ -218,6 +240,7 @@ class Runtime:
         while not self._queue.empty():
             data, received_at = self._queue.get_nowait()
             self.last_event = {
+                **capture_metadata(data),
                 "device_ieee": str(data.get("device_ieee", "0")),
                 "proto": str(data.get("proto", "unknown")),
                 "code": str(data.get("code", "0")),
@@ -227,7 +250,8 @@ class Runtime:
             entry = next((item for item in self.storage.data["runtime"]["map"]
                           if item["proto"] == self.last_event["proto"]
                           and item["code"] == self.last_event["code"]
-                          and item.get("active") is True), None)
+                          and item.get("active") is True
+                          and not item.get("replay_only")), None)
             if self.blocked_until > time() or entry is None:
                 continue
             if self.toggle_repeat_seconds and entry["service"].endswith(".toggle"):
